@@ -5,7 +5,12 @@ window.FOLIO_DEMO = (() => {
   const M = { doc: G + 'document', sheet: G + 'spreadsheet', slide: G + 'presentation', form: G + 'form', folder: G + 'folder',
     pdf: 'application/pdf', png: 'image/png', jpg: 'image/jpeg', mp4: 'video/mp4', zip: 'application/zip' };
   const P = { me: { displayName: 'You', me: true }, maya: { displayName: 'Maya Chen' }, jonas: { displayName: 'Jonas Weber' },
-    priya: { displayName: 'Priya Raman' }, eli: { displayName: 'Elliot Brooks' }, sofia: { displayName: 'Sofía Alvarez' } };
+    priya: { displayName: 'Priya Raman' }, eli: { displayName: 'Elliot Brooks' }, sofia: { displayName: 'Sofía Alvarez' },
+    patel: { displayName: 'Dr. Anita Patel' }, okafor: { displayName: 'Mr. Daniel Okafor' }, reyes: { displayName: 'Ms. Laura Reyes' }, kim: { displayName: 'Mr. Steven Kim' }, ava: { displayName: 'Ava Thompson' } };
+  const ACCOUNTS = [
+    { email: 'personal@example.com', name: 'Alex Morgan', color: '#3a6ff0' },
+    { email: 'student@school.example.edu', name: 'Alex Morgan (School)', color: '#d4457d' },
+  ];
   // name, type, owner, edited (hours ago), opened (hours ago), parent, flags (s = starred, w = shared with me), size
   const ROWS = [
     ['Product', 'folder', 'me', 3, 2, 'root', 's'],
@@ -137,6 +142,33 @@ window.FOLIO_DEMO = (() => {
     b += `<path d="${d} V266 H112Z" fill="#3a6ff0" fill-opacity=".12"/><path d="${d}" fill="none" stroke="#3a6ff0" stroke-width="2.5" stroke-linejoin="round"/>`;
     return svg(400, 300, b);
   }
+  // School account: name, type, owner, edited, opened, parent, flags, size
+  const SCHOOL = [
+    ['Classes', 'folder', 'me', 20, 4, 'root', 's'],
+    ['Essay draft — The Great Gatsby', 'doc', 'me', 2, 1, 's0', 's'],
+    ['Lab 6 — Titration report', 'doc', 'me', 9, 6, 's0', ''],
+    ['Unit 4 notes — Stoichiometry', 'doc', 'me', 30, 12, 's0', ''],
+    ['Calculus problem set 9', 'pdf', 'okafor', 50, 20, 's0', 'w', 1.4e6],
+    ['History presentation — Industrial Revolution', 'slide', 'me', 18, 8, 's0', ''],
+    ['Chemistry data — titration trials', 'sheet', 'me', 10, 7, 's0', ''],
+    ['Essay rubric — Literary analysis', 'pdf', 'reyes', 120, 26, 's0', 'w', .4e6],
+    ['Chapter 12 slides — Derivatives', 'slide', 'okafor', 75, 40, 's0', 'w'],
+    ['CS project — Snake game plan', 'doc', 'ava', 40, 22, 's0', 'w'],
+    ['Study schedule — finals', 'sheet', 'me', 60, 3, 's0', 's'],
+  ];
+  const P_ = (t, ...x) => x.map(y => `<${t}>${y}</${t}>`).join('');
+  const SCHOOL_HTML = {
+    'Essay draft — The Great Gatsby': `<h1>The Green Light and the Limits of Reinvention</h1><p>Alex Morgan<br>Ms. Reyes<br>American Literature, Period 3<br>${new Date().toLocaleDateString('en-US', { day: 'numeric', month: 'long', year: 'numeric' })}</p>` + P_('p', 'In F. Scott Fitzgerald’s <i>The Great Gatsby</i>, Jay Gatsby builds an entire life around the promise that a person can remake himself. The green light at the end of Daisy’s dock becomes the symbol of that promise, and of its quiet failure.', 'Gatsby’s mansion, his parties and even his name are carefully assembled pieces of a new identity. Yet each time the novel brings him closer to Daisy, the reader sees how much of his dream depends on erasing a past that refuses to disappear.', 'Nick’s final reflection, that “we beat on, boats against the current,” suggests that reinvention is not simply difficult but structurally impossible in the world Fitzgerald describes.'),
+    'Lab 6 — Titration report': `<h1>Lab 6: Acid–Base Titration</h1><h2>Purpose</h2><p>To determine the molarity of an unknown hydrochloric acid solution by titrating it with 0.100 M sodium hydroxide.</p><h2>Materials</h2><ul><li>50 mL burette and stand</li><li>0.100 M NaOH solution</li><li>Unknown HCl solution</li><li>Phenolphthalein indicator</li></ul><h2>Procedure</h2><ol><li>Rinse and fill the burette with NaOH; record the initial volume.</li><li>Pipette 25.0 mL of HCl into a flask and add three drops of indicator.</li><li>Titrate until a faint pink colour persists for 30 seconds.</li></ol><h2>Results</h2><p>Average volume of NaOH used: 21.4 mL. Calculated HCl molarity: 0.0856 M.</p><h2>Conclusion</h2><p>The three trials agreed within 0.3 mL, which suggests the endpoint was judged consistently.</p>`,
+    'Unit 4 notes — Stoichiometry': `<h1>Unit 4: Stoichiometry</h1><h2>Key ideas</h2><ul><li>The mole is 6.022 × 10²³ particles.</li><li>Balanced equations give mole ratios between reactants and products.</li><li>The limiting reactant is used up first and decides how much product forms.</li></ul><h2>Worked example</h2><p>2 H₂ + O₂ → 2 H₂O. With 4.0 mol H₂ and 1.5 mol O₂, oxygen is limiting, so 3.0 mol of water forms.</p><blockquote>Always convert to moles before using the ratio.</blockquote><h2>Questions for review</h2><ol><li>What is percent yield?</li><li>How do you find empirical formulas from mass data?</li></ol>`,
+    'Calculus problem set 9': `<h1>Problem Set 9: Applications of Derivatives</h1><p>Due Friday. Show all work.</p><ol><li>Find the critical points of f(x) = x³ − 6x² + 9x + 1 and classify each.</li><li>A ladder 10 ft long slides down a wall at 2 ft/s. How fast is the angle changing when the base is 6 ft from the wall?</li><li>Use linear approximation to estimate √26.</li><li>Find the dimensions of the rectangle with perimeter 40 that has the largest area.</li><li>Sketch y = x e<sup>−x</sup>, labelling extrema and inflection points.</li></ol>`,
+    'Essay rubric — Literary analysis': `<h1>Literary Analysis Essay Rubric</h1><table><tr><th>Criterion</th><th>Excellent (4)</th><th>Proficient (3)</th><th>Developing (2)</th></tr><tr><td>Thesis</td><td>Arguable, precise and insightful</td><td>Clear and arguable</td><td>Present but general</td></tr><tr><td>Evidence</td><td>Well-chosen quotations, smoothly integrated</td><td>Relevant quotations</td><td>Limited evidence</td></tr><tr><td>Analysis</td><td>Explains how and why throughout</td><td>Mostly explains</td><td>Mostly summary</td></tr><tr><td>Conventions</td><td>MLA format with almost no errors</td><td>Few errors</td><td>Errors distract</td></tr></table>`,
+    'CS project — Snake game plan': `<h1>Snake Game: Project Plan</h1><p>Partners: Ava Thompson and Alex Morgan</p><h2>Classes</h2><ul><li><b>Board</b>: grid size, food position, draws each frame</li><li><b>Snake</b>: list of segments, direction, grow() and move()</li><li><b>Game</b>: loop, score, collision checks</li></ul><h2>Milestones</h2><ol><li>Snake moves with arrow keys</li><li>Food and growing</li><li>Collisions and game over</li><li>High score saved to a file</li></ol>`,
+  };
+  const SCHOOL_GRID = {
+    'Chemistry data — titration trials': [['Trial', 'Initial (mL)', 'Final (mL)', 'Volume NaOH (mL)', 'HCl molarity (M)'], ['1', '0.50', '21.95', '=C2-B2', '=ROUND(0.1*D2/25,4)'], ['2', '1.10', '22.40', '=C3-B3', '=ROUND(0.1*D3/25,4)'], ['3', '0.80', '22.25', '=C4-B4', '=ROUND(0.1*D4/25,4)'], ['Average', '', '', '=AVERAGE(D2:D4)', '=AVERAGE(E2:E4)']],
+    'Study schedule — finals': [['Day', 'Subject', 'Topic', 'Hours', 'Done'], ['Mon', 'Chemistry', 'Stoichiometry review', '2', 'Yes'], ['Tue', 'Calculus', 'Related rates', '2.5', 'Yes'], ['Wed', 'Literature', 'Gatsby essay revisions', '1.5', ''], ['Thu', 'History', 'Industrial Revolution slides', '2', ''], ['Fri', 'CS', 'Snake game collisions', '3', ''], ['Total', '', '', '=SUM(D2:D6)', '']],
+  };
   function vidArt(r) {
     const p = SKIES[r() * SKIES.length | 0];
     return svg(400, 225, `<defs><linearGradient id="v" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${p[3]}"/><stop offset="1" stop-color="${p[4]}"/></linearGradient></defs><rect width="400" height="225" fill="url(#v)"/><rect x="70" y="40" width="260" height="146" rx="8" fill="#fff" fill-opacity=".92"/><rect x="70" y="40" width="54" height="146" rx="8" fill="#16181d"/>${bar(136, 56, 90, 8, '#16181d')}${[0, 1, 2].map(i => `<rect x="${136 + i * 64}" y="76" width="56" height="34" rx="4" fill="#eef0f3"/>`).join('')}<rect x="136" y="120" width="184" height="54" rx="4" fill="#eef0f3"/><path d="M146 160 L180 140 L214 150 L250 130 L310 134" fill="none" stroke="${p[2]}" stroke-width="3"/>`);
@@ -153,6 +185,17 @@ window.FOLIO_DEMO = (() => {
       starred: fl.includes('s'), sharedWithMe: fl.includes('w'), shared: fl.includes('w') || i % 4 === 0,
       size: size ? String(size) : undefined, parents: [parent],
     };
+  });
+  for (const f of files) f._acct = ACCOUNTS[0].email;
+  SCHOOL.forEach((row, i) => {
+    const [name, t, o, e, v, parent, fl = '', size] = row;
+    files.push({
+      id: 's' + i, name, mimeType: M[t], _t: t, _acct: ACCOUNTS[1].email,
+      modifiedTime: new Date(now - e * H).toISOString(), viewedByMeTime: new Date(now - v * H).toISOString(),
+      createdTime: new Date(now - (e + 200 + i * 29) * H).toISOString(),
+      owners: [P[o]], lastModifyingUser: P[o], starred: fl.includes('s'), sharedWithMe: fl.includes('w'), shared: fl.includes('w'),
+      size: size ? String(size) : undefined, parents: [parent], html: SCHOOL_HTML[name], grid: SCHOOL_GRID[name],
+    });
   });
   for (const f of files) {
     const r = rng(f.id + f.name);
@@ -243,7 +286,15 @@ window.FOLIO_DEMO = (() => {
       : [['How likely are you to recommend us to a colleague?', 'scale'], ['What’s the one thing we should improve?', null], ['How did you first hear about us?', ['A colleague', 'Search', 'An event', 'Other']]];
     return `<div class="formv"><div class="fc top"><h1>${esc(f.name)}</h1><p>Responses are shared with the people organising this. It takes about two minutes.</p></div>${qs.map(([q, o]) => `<div class="fc"><b>${q}</b>${o === 'scale' ? `<div class="scale">${Array.from({ length: 11 }, (_, i) => `<span>${i}</span>`).join('')}</div>` : o ? o.map(x => `<label><i></i>${x}</label>`).join('') : '<div class="ans">Your answer</div>'}</div>`).join('')}</div>`;
   }
+  // Simple grid of literal values (formulas already evaluated by the caller if wanted)
+  function gridPage(vals) {
+    const n = Math.max(6, ...vals.map(r => r.length)), cols = Array.from({ length: n }, (_, i) => String.fromCharCode(65 + i));
+    const rows = vals.map(r => [...r, ...Array(n - r.length).fill('')]);
+    while (rows.length < 24) rows.push(Array(n).fill(''));
+    return `<div class="sheetv"><table><thead><tr><th></th>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead><tbody>${rows.map((r, i) => `<tr class="${i === 0 ? 'hd' : ''}"><th>${i + 1}</th>${r.map(x => `<td class="${i && /^-?[\d.,]+%?$/.test(String(x).trim()) ? 'num' : ''}">${esc(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+  }
   function render(f, fileIcon, sizeText) {
+    if (f.grid) return gridPage(window.FOLIO_GRID ? window.FOLIO_GRID(f.grid) : f.grid);
     if (f.html) return `<article class="paper">${f.html}</article>`;
     const r = rng('p' + f.id);
     switch (f._t) {
@@ -258,5 +309,54 @@ window.FOLIO_DEMO = (() => {
     }
   }
 
-  return { files, render, docThumb: id => docArt(rng(id)), quota: { usage: '41300000000', limit: '107374182400' } };
+  const D = 864e5, at = (days, h = 23, m = 59) => { const d = new Date(now + days * D); d.setHours(h, m, 0, 0); return d; };
+  const due = d => ({ dueDate: { year: d.getFullYear(), month: d.getMonth() + 1, day: d.getDate() }, dueTime: { hours: d.getUTCHours(), minutes: d.getUTCMinutes() } });
+  const drive = id => { const f = files.find(x => x.id === id); return { driveFile: { driveFile: { id, title: f.name, alternateLink: '#', thumbnailUrl: f.thumb } } }; };
+  const link = (title, url) => ({ link: { url, title } });
+  const yt = title => ({ youtubeVideo: { title, alternateLink: 'https://www.youtube.com/' } });
+  const ago2 = h => new Date(now - h * H).toISOString();
+  const classroom = {
+    courses: [
+      { id: 'c1', name: 'AP Chemistry', section: 'Period 2', room: 'Lab 204', teacher: 'Dr. Anita Patel', descriptionHeading: 'AP Chemistry', color: '#16a05c', alternateLink: 'https://classroom.google.com/' },
+      { id: 'c2', name: 'Calculus BC', section: 'Period 4', room: '118', teacher: 'Mr. Daniel Okafor', color: '#3a6ff0', alternateLink: 'https://classroom.google.com/' },
+      { id: 'c3', name: 'American Literature', section: 'Period 3', room: '210', teacher: 'Ms. Laura Reyes', color: '#d4457d', alternateLink: 'https://classroom.google.com/' },
+      { id: 'c4', name: 'U.S. History', section: 'Period 5', room: '305', teacher: 'Mr. Steven Kim', color: '#e39a12', alternateLink: 'https://classroom.google.com/' },
+      { id: 'c5', name: 'Computer Science A', section: 'Period 6', room: 'Lab 2', teacher: 'Mr. Steven Kim', color: '#7a5af5', alternateLink: 'https://classroom.google.com/' },
+    ],
+    // courseId, id, title, description, due (days from now) or null, points, state, materials, topic
+    work: [
+      ['c1', 'w1', 'Lab 6 — Titration report', 'Write up your titration lab using the report template. Include all three trials and a sources-of-error paragraph.', 1, 50, 'CREATED', [drive('s2'), drive('s6')], 'Unit 4: Stoichiometry'],
+      ['c1', 'w2', 'Stoichiometry practice quiz', 'Ten questions, one attempt. Calculators allowed.', -1, 20, 'CREATED', [link('Practice quiz', 'https://example.com/quiz')], 'Unit 4: Stoichiometry'],
+      ['c1', 'w3', 'Unit 3 test corrections', 'Correct each missed question and explain the mistake in one sentence.', -6, 10, 'RETURNED', [], 'Unit 3: Atomic structure', 9],
+      ['c2', 'w4', 'Problem set 9 — Applications of derivatives', 'Problems 1–5. Show all work and box final answers.', 3, 30, 'CREATED', [drive('s4')], 'Chapter 12: Derivatives'],
+      ['c2', 'w5', 'Related rates warm-up', 'Complete the three warm-up problems before Thursday’s class.', 0.4, 5, 'TURNED_IN', [], 'Chapter 12: Derivatives'],
+      ['c3', 'w6', 'Gatsby literary analysis essay', 'A 1,200-word literary analysis in MLA format. Submit your draft for peer review first.', 5, 100, 'CREATED', [drive('s1'), drive('s7')], 'Unit 2: The Great Gatsby'],
+      ['c3', 'w7', 'Reading log — Chapters 7–9', 'Two quotations and a short reflection per chapter.', -2, 10, 'TURNED_IN', [], 'Unit 2: The Great Gatsby'],
+      ['c4', 'w8', 'Industrial Revolution group presentation', 'Five to seven minutes, every member speaks. Share your slides with Mr. Kim before class.', 8, 40, 'CREATED', [drive('s5'), yt('Crash Course: The Industrial Revolution')], 'Unit 5: Industrialization'],
+      ['c4', 'w9', 'Primary source analysis', 'Analyse one factory worker’s letter using the SOAPSTone method.', 12, 15, 'CREATED', [link('Source packet', 'https://example.com/sources')], 'Unit 5: Industrialization'],
+      ['c5', 'w10', 'Snake game — Milestone 2', 'Food spawning and snake growth working. Push your code and submit the repo link.', 4, 25, 'CREATED', [drive('s9')], 'Project: Snake'],
+      ['c5', 'w11', 'Arrays and ArrayLists quiz', '', -9, 20, 'RETURNED', [], 'Unit 6: Arrays', 18],
+    ].map(([courseId, id, title, description, d, maxPoints, state, materials, topic, grade]) => ({
+      courseId, id, title, description, maxPoints, materials, topic, workType: 'ASSIGNMENT', alternateLink: 'https://classroom.google.com/',
+      creationTime: ago2(80 + id.length * 7), ...(d == null ? {} : due(at(d))),
+      _sub: { state, late: d < 0 && state === 'CREATED', assignedGrade: grade },
+    })),
+    materials: [
+      ['c1', 'Unit 4 notes — Stoichiometry', 'Class notes from this week.', [drive('s3')], 'Unit 4: Stoichiometry'],
+      ['c1', 'Periodic table and constants', '', [link('Reference sheet (PDF)', 'https://example.com/periodic')], 'Course resources'],
+      ['c2', 'Chapter 12 slides — Derivatives', 'Slides from Monday’s lesson.', [drive('s8')], 'Chapter 12: Derivatives'],
+      ['c3', 'Essay rubric — Literary analysis', 'Use this to self-assess before you submit.', [drive('s7')], 'Unit 2: The Great Gatsby'],
+      ['c4', 'Unit 5 study guide', 'Key terms and dates for the test.', [link('Study guide', 'https://example.com/guide')], 'Unit 5: Industrialization'],
+      ['c5', 'Snake game starter code', '', [link('Starter repository', 'https://example.com/repo')], 'Project: Snake'],
+    ].map(([courseId, title, description, materials, topic], i) => ({ courseId, id: 'm' + i, title, description, materials, topic, alternateLink: 'https://classroom.google.com/', updateTime: ago2(20 + i * 30) })),
+    announcements: [
+      ['c1', 'Reminder: lab coats and goggles are required for Thursday’s lab. No open-toed shoes.', 5],
+      ['c2', 'Office hours moved to Wednesday after school this week, Room 118.', 22],
+      ['c3', 'Great discussion today. Peer review drafts are due Friday, so bring two printed copies.', 30],
+      ['c4', 'Presentation groups are posted. Check the Industrial Revolution assignment for yours.', 50],
+      ['c5', 'Milestone 2 deadline extended by one day. Don’t forget to commit often!', 8],
+    ].map(([courseId, text, h], i) => ({ courseId, id: 'a' + i, text, updateTime: ago2(h), alternateLink: 'https://classroom.google.com/' })),
+  };
+
+  return { files, render, gridPage, classroom, accounts: ACCOUNTS, docThumb: id => docArt(rng(id)), sheetThumb: id => sheetArt(rng(id)), quota: { usage: '41300000000', limit: '107374182400' } };
 })();

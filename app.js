@@ -1,10 +1,11 @@
-{
 'use strict';
 const CFG = window.FOLIO_CONFIG || {}, DEMO = window.FOLIO_DEMO;
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
-const FILE_FIELDS = 'id,name,mimeType,modifiedTime,viewedByMeTime,createdTime,size,starred,shared,thumbnailLink,webViewLink,webContentLink,owners(displayName,photoLink,emailAddress,me),lastModifyingUser(displayName,me),parents';
+const FILE_FIELDS = 'id,name,mimeType,quotaBytesUsed,modifiedTime,viewedByMeTime,createdTime,size,starred,shared,thumbnailLink,webViewLink,webContentLink,owners(displayName,photoLink,emailAddress,me),lastModifyingUser(displayName,me),parents';
 const FIELDS = `nextPageToken,files(${FILE_FIELDS})`;
 const WRITE = 'https://www.googleapis.com/auth/drive';
+const CLASS_SCOPES = ['courses', 'coursework.me', 'courseworkmaterials', 'announcements', 'topics'].map(x => `https://www.googleapis.com/auth/classroom.${x}.readonly`);
+const ACOLORS = ['#3a6ff0', '#d4457d', '#16a05c', '#e39a12', '#7a5af5', '#0f9fa0'];
 
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -50,7 +51,13 @@ const UI = {
   out: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
   spark: '<path d="M11 3.5l1.9 5.1 5.1 1.9-5.1 1.9L11 17.5l-1.9-5.1L4 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>', pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
+  ext: '<path d="M14 5h5v5M19 5l-8 8M17 14v4.5A1.5 1.5 0 0 1 15.5 20h-10A1.5 1.5 0 0 1 4 18.5v-10A1.5 1.5 0 0 1 5.5 7H10"/>', play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', down: '<path d="m6 9 6 6 6-6"/>',
+  cap: '<path d="M2.5 9.5 12 5l9.5 4.5L12 14z"/><path d="M6.5 11.5V16c0 1.4 2.5 3 5.5 3s5.5-1.6 5.5-3v-4.5M21.5 9.5V15"/>',
+  disk: '<rect x="3.5" y="5" width="17" height="14" rx="2.5"/><path d="M3.5 14h17M7 16.5h.01M10 16.5h.01"/>',
+  trash: '<path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/>', upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+  key: '<rect x="3" y="7" width="18" height="11" rx="2.5"/><path d="M7 11h.01M11 11h.01M15 11h.01M8 14.5h8"/>',
+  focus: '<path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/>', user: '<circle cx="12" cy="8.5" r="3.5"/><path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/>', pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
 };
 const ui = (n, c = '') => `<svg class="u ${c}" viewBox="0 0 24 24" aria-hidden="true">${UI[n]}</svg>`;
 const PAGE = 'M7 2.5h7.5L20 8v10.5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3z';
@@ -97,14 +104,17 @@ const KQ = {
   pdf: "mimeType='application/pdf'", image: `(mimeType contains 'image/' or mimeType='${G}drawing')`, video: "mimeType contains 'video/'", folder: `mimeType='${MIME.folder}'`,
 };
 const SUBS = { doc: 'Every Google Doc in your Drive.', sheet: 'Every Google Sheet in your Drive.', slide: 'Every Google Slides deck in your Drive.', form: 'Your Google Forms.', pdf: 'PDFs stored in Drive.', image: 'Photos, screenshots and drawings.', video: 'Recordings and video files.', folder: 'Your folders. Open one to browse inside it.' };
+VIEWS.classroom = { label: 'Classroom', ico: 'cap', sub: 'Your classes, assignments and materials from Google Classroom.' };
+VIEWS.storage = { label: 'Largest files', ico: 'disk', q: `${NOT_TRASH} and mimeType!='${MIME.folder}'`, t: f => kindOf(f.mimeType) !== 'folder' && +f.size > 0, sub: 'What’s using your storage, biggest first.' };
 VIEWS.topics = { label: 'Topics', ico: 'spark', sub: 'Folio groups your files into topics using their names and folders. Nothing moves in Drive unless you save a topic as a folder.' };
 for (const [id, k] of Object.entries(LIB)) VIEWS[id] = { label: KIND[k][1], kind: k, q: `${KQ[k]} and ${NOT_TRASH}`, t: f => kindOf(f.mimeType) === k, sub: SUBS[k] };
 const viewFor = k => Object.keys(LIB).find(id => LIB[id] === k);
+const VX = {}; // views added by other modules: { load, body, has, head, crumbs, navId, empty, noSort }
 const SORTS = { modified: ['Last modified', 'modifiedTime desc', 'modifiedTime'], opened: ['Last opened by me', 'viewedByMeTime desc', 'viewedByMeTime'], name: ['Name', 'name_natural', null] };
 
 /* ---------- state ---------- */
 const S = {
-  live: false, token: null, user: null, quota: null,
+  live: false, dcur: 'all',
   view: 'home', trail: [], query: '',
   sort: SORTS[store.get('sort')] ? store.get('sort') : 'modified', layout: store.get('layout', 'grid') === 'list' ? 'list' : 'grid',
   files: [], next: null, busy: false, err: null, req: 0, seen: new Set(), cache: new Map(),
@@ -113,37 +123,72 @@ const S = {
 const loadedImgs = new Set();
 let ci = 0;
 const clientId = () => String(CFG.clientId || store.get('cid', '') || '').trim();
+const A = { list: store.get('accts', []), tok: {}, cur: store.get('acur', 'all'), quota: {} };
+try { A.tok = JSON.parse(sessionStorage.getItem('folio.toks')) || {}; } catch {}
+const saveAccts = () => { store.set('accts', A.list); store.set('acur', A.cur); try { sessionStorage.setItem('folio.toks', JSON.stringify(A.tok)); } catch {} };
+const tokOk = e => { const t = A.tok[e]; return !!(t && t.t && t.exp > Date.now()); };
+const liveAccts = () => A.list.filter(a => tokOk(a.email));
+const acctList = () => S.live ? A.list : DEMO.accounts;
+const curAcct = () => S.live ? A.cur : S.dcur;
+const activeAccts = () => { const L = S.live ? liveAccts() : DEMO.accounts, c = curAcct(); return c === 'all' ? L : L.filter(a => a.email === c); };
+const defAcct = () => { const c = curAcct(); if (c !== 'all' && (!S.live || tokOk(c))) return c; return (S.live ? liveAccts() : DEMO.accounts)[0]?.email; };
+const acctOf = e => acctList().find(a => a.email === e);
+const hasScopes = (e, sc) => tokOk(e) && sc.every(x => A.tok[e].scopes?.includes(x));
+const multi = () => acctList().length > 1;
+const withAuthuser = (url, e) => { if (!url || !e || !S.live) return url; try { const u = new URL(url); u.searchParams.set('authuser', e); return u.href; } catch { return url; } };
 const seedCache = () => { S.cache.clear(); S.tdata = null; if (!S.live) DEMO.files.forEach(f => S.cache.set(f.id, f)); };
 
 /* ---------- data ---------- */
-async function req(url, opts = {}, as = 'json') {
+async function req(url, opts = {}, as = 'json', email = defAcct()) {
+  const tk = A.tok[email];
+  if (!tk?.t) throw new Error(`${email || 'Your account'} needs to reconnect.`);
   let r;
-  try { r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + S.token } }); }
-  catch { throw new Error('Couldn’t reach Google Drive. Check your connection and try again.'); }
-  if (r.status === 401) { disconnect('Your Google session expired. Connect again to continue.'); throw new Error('Session expired'); }
-  if (!r.ok) { let m = 'Google Drive returned ' + r.status; try { m = (await r.json()).error.message || m; } catch {} throw new Error(m); }
-  return as === 'text' ? r.text() : r.json();
+  try { r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + tk.t } }); }
+  catch { throw new Error('Couldn’t reach Google. Check your connection and try again.'); }
+  if (r.status === 401) { expire(email); throw new Error(`Your session for ${email} expired.`); }
+  if (!r.ok) { let m = 'Google returned ' + r.status; try { m = (await r.json()).error.message || m; } catch {} const er = new Error(m); er.status = r.status; throw er; }
+  return as === 'text' ? r.text() : as === 'blob' ? r.blob() : as === 'raw' ? r : r.json();
+}
+function expire(email) {
+  if (!A.tok[email]) return;
+  delete A.tok[email]; saveAccts();
+  S.live = liveAccts().length > 0;
+  toast(`Your Google session for ${email} expired. Reconnect it from the account menu.`);
+  if (!S.live) { seedCache(); go('home'); } else renderChrome();
 }
 function apiUrl(path, params = {}) {
   const u = new URL('https://www.googleapis.com/drive/v3/' + path);
   for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
   return u;
 }
-const api = (path, params) => req(apiUrl(path, params));
-const apiText = (path, params) => req(apiUrl(path, params), {}, 'text');
-const apiJson = (method, path, params, body) => req(apiUrl(path, params), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+const api = (path, params, email) => req(apiUrl(path, params), {}, 'json', email);
+const apiText = (path, params, email) => req(apiUrl(path, params), {}, 'text', email);
+const apiJson = (method, path, params, body, email) => req(apiUrl(path, params), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }, 'json', email);
 function queryFor() {
   if (S.view === 'search') { const x = qesc(S.query); return { q: `${NOT_TRASH} and (name contains '${x}' or fullText contains '${x}')`, ob: null }; }
   if (S.view === 'folder') return { q: `'${qesc(S.trail.at(-1).id)}' in parents and ${NOT_TRASH}`, ob: 'folder,' + SORTS[S.sort][1] };
+  if (S.view === 'storage') return { q: VIEWS.storage.q, ob: 'quotaBytesUsed desc' };
   return { q: VIEWS[S.view].q, ob: SORTS[S.sort][1] };
 }
-async function liveList(pageToken) {
+async function liveList() {
   const { q, ob } = queryFor();
-  const p = { q, pageSize: 60, fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true, spaces: 'drive' };
-  if (ob) p.orderBy = ob;
-  if (pageToken) p.pageToken = pageToken;
-  const r = await api('files', p);
-  return { files: r.files || [], next: r.nextPageToken || null };
+  const accts = S.next ? Object.keys(S.next) : S.view === 'folder' ? [S.trail.at(-1).acct || defAcct()] : activeAccts().map(a => a.email);
+  if (!accts.length) throw new Error('reconnect');
+  const res = await Promise.allSettled(accts.map(async e => {
+    const p = { q, pageSize: 60, fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true, spaces: 'drive' };
+    if (ob) p.orderBy = ob;
+    if (S.next?.[e]) p.pageToken = S.next[e];
+    const r = await api('files', p, e);
+    return { e, files: (r.files || []).map(f => (f._acct = e, f)), next: r.nextPageToken };
+  }));
+  const ok = res.filter(x => x.status === 'fulfilled').map(x => x.value);
+  if (!ok.length) throw res[0].reason;
+  if (ok.length < res.length) toast(`One account couldn’t load: ${res.find(x => x.status === 'rejected').reason.message}`);
+  const next = {};
+  for (const o of ok) if (o.next) next[o.e] = o.next;
+  let files = ok.flatMap(o => o.files);
+  if (ok.length > 1 && S.view !== 'search') files = S.view === 'storage' ? files.sort((a, b) => (+b.quotaBytesUsed || 0) - (+a.quotaBytesUsed || 0)) : sortLocal(files);
+  return { files, next: Object.keys(next).length ? next : null };
 }
 function sortLocal(a) {
   const key = SORTS[S.sort][2];
@@ -157,7 +202,8 @@ function demoList() {
     if (S.view === 'search') { const x = S.query.toLowerCase(); a = a.filter(f => f.name.toLowerCase().includes(x)); }
     else if (S.view === 'folder') { const id = S.trail.at(-1).id; a = a.filter(f => f.parents?.includes(id)); }
     else a = a.filter(VIEWS[S.view].t);
-    res({ files: sortLocal(a), next: null });
+    if (S.view !== 'folder' && curAcct() !== 'all') a = a.filter(f => f._acct === curAcct());
+    res({ files: S.view === 'storage' ? a.sort((x, y) => +y.size - +x.size) : sortLocal(a), next: null });
   }, 420));
 }
 async function load(reset) {
@@ -168,13 +214,14 @@ async function load(reset) {
   if (reset) renderContent();
   else $('#view').insertAdjacentHTML('beforeend', '<div class="more" id="more"><span class="spin"></span></div>');
   try {
-    const r = S.view === 'topics' || S.view === 'topic' ? await topicList() : S.live ? await liveList(S.next) : await demoList();
+    const r = VX[S.view] ? await VX[S.view].load() : S.view === 'topics' || S.view === 'topic' ? await topicList() : S.live ? await liveList() : await demoList();
     if (my !== S.req) return;
-    S.files.push(...r.files);
+    const have = new Set(S.files.map(f => f.id));
+    S.files.push(...r.files.filter(f => !have.has(f.id)));
     r.files.forEach(f => S.cache.set(f.id, f));
     S.next = r.next;
   } catch (e) {
-    if (my === S.req) S.err = e.message || String(e);
+    if (my === S.req) S.err = e.message === 'reconnect' ? 'reconnect' : e.message || String(e);
   } finally {
     if (my === S.req) { S.busy = false; renderContent(); }
   }
@@ -182,12 +229,12 @@ async function load(reset) {
 
 /* ---------- chrome ---------- */
 function renderNav() {
-  const items = ['home', 'starred', 'shared', 'topics', '|Library', ...Object.keys(LIB)];
+  const items = ['home', 'starred', 'shared', 'topics', 'classroom', '|Library', ...Object.keys(LIB), 'storage'];
   $('#nav').innerHTML = '<i class="pill"></i>' + items.map(id => id[0] === '|' ? `<div class="lbl">${id.slice(1)}</div>`
     : `<a href="#${id}" data-go="${id}">${VIEWS[id].kind ? icon(VIEWS[id].kind, 18) : ui(VIEWS[id].ico)}<span>${esc(VIEWS[id].label)}</span></a>`).join('');
 }
 function syncNav() {
-  const id = S.view === 'folder' ? 'folders' : S.view === 'topic' ? 'topics' : S.view, pill = $('#nav .pill');
+  const id = VX[S.view]?.navId || (S.view === 'folder' ? 'folders' : S.view === 'topic' ? 'topics' : S.view), pill = $('#nav .pill');
   let on = null;
   for (const a of $$('#nav a')) { const m = a.dataset.go === id; a.classList.toggle('on', m); m ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (m) on = a; }
   if (on) { pill.style.opacity = 1; pill.style.transform = `translateY(${on.offsetTop}px)`; pill.style.height = on.offsetHeight + 'px'; }
@@ -195,30 +242,66 @@ function syncNav() {
 }
 function renderCrumbs() {
   const sep = ui('right', 'sep');
-  const root = (S.live ? `<span class="root">${esc(S.user?.displayName ? S.user.displayName.split(' ')[0] + '’s Drive' : 'My Drive')}</span>` : '<span class="root">Sample workspace</span>') + ui('right', 'sep root');
+  const c = curAcct(), a = acctOf(c);
+  const rootName = !S.live ? (c === 'all' ? 'Sample workspace' : 'Sample · ' + (a?.name || '')) : c === 'all' ? (multi() ? 'All accounts' : (liveAccts()[0]?.name || 'My Drive').split(' ')[0] + '’s Drive') : (a?.name || c).split(' ')[0] + '’s Drive';
+  const root = `<span class="root">${esc(rootName)}</span>` + ui('right', 'sep root');
   let h;
   if (S.view === 'folder') h = `<button data-go="folders">Folders</button>` + S.trail.map((t, i) => sep + (i === S.trail.length - 1 ? `<b>${esc(t.name)}</b>` : `<button data-trail="${i}">${esc(t.name)}</button>`)).join('');
+  else if (VX[S.view]?.crumbs) h = VX[S.view].crumbs(root, sep);
   else if (S.view === 'search') h = `${root}<b>Search</b>`;
   else if (S.view === 'topic') h = `<button data-go="topics">Topics</button>${sep}<b>${esc(S.topic?.name || '')}</b>`;
   else h = `${root}<b>${esc(VIEWS[S.view].label)}</b>`;
   $('#crumbs').innerHTML = h;
 }
 function renderAccount() {
-  const q = S.live ? S.quota : DEMO.quota;
+  const act = activeAccts();
+  let u = 0, l = 0;
+  if (S.live) for (const a of act) { const q = A.quota[a.email]; if (q) { u += +q.usage || 0; l += +q.limit || 0; } }
+  else { u = +DEMO.quota.usage; l = +DEMO.quota.limit; }
   let h = '';
-  if (q && q.usage != null) {
-    const u = +q.usage, l = +q.limit || 0;
-    h += `<div class="quota"><div class="qrow"><b>Storage</b><small>${fmtSize(u)}${l ? ' of ' + fmtSize(l) : ' used'}</small></div><div class="tr"><i style="width:${l ? Math.min(100, u / l * 100).toFixed(1) : 4}%"></i></div></div>`;
-  }
-  h += S.live
-    ? `<div class="acct">${avatar(S.user?.displayName || 'You', S.user?.photoLink)}<div class="who"><b>${esc(S.user?.displayName || 'Connected')}</b><small>${esc(S.user?.emailAddress || 'Google Workspace')}</small></div><button class="icb" data-act="signout" title="Sign out" aria-label="Sign out">${ui('out')}</button></div>`
-    : `<div class="acct">${avatar('Sample workspace')}<div class="who"><b>Sample workspace</b><small>Illustrative files</small></div></div><button class="btn primary wide" data-act="connect">Connect Google Workspace</button>`;
+  if (u) h += `<div class="quota"><div class="qrow"><b title="${act.length > 1 ? 'Across ' + act.length + ' accounts' : ''}">Storage</b><small>${fmtSize(u)}${l ? ' of ' + fmtSize(l) : ' used'}</small></div><div class="tr"><i style="width:${l ? Math.min(100, u / l * 100).toFixed(1) : 4}%"></i></div></div>`;
+  h += S.live ? `<button class="btn wide" data-act="connect">${ui('plus')}Add a Google account</button>`
+    : `<button class="btn primary wide" data-act="connect">Connect Google Workspace</button>`;
   $('#foot').innerHTML = h;
+  renderSwitcher();
+}
+function acctAv(a, cls = '') {
+  return `<span class="aav ${cls}" style="--ac:${a.color}">${avatar(a.name || a.email, a.photo, 's')}</span>`;
+}
+function renderSwitcher() {
+  const L = acctList(), c = curAcct(), a = acctOf(c);
+  const label = c === 'all' ? (L.length > 1 ? 'All accounts' : (L[0]?.name || 'Account')) : (a?.name || c);
+  const sub = !S.live ? 'Sample accounts' : c === 'all' ? (L.length > 1 ? `${liveAccts().length} of ${L.length} connected` : (L[0]?.email || '')) : c;
+  const avs = (c === 'all' ? L : [a]).filter(Boolean).slice(0, 3).map(x => acctAv(x)).join('');
+  $('#acctBtn').innerHTML = `<span class="avs">${avs}</span><span class="who"><b>${esc(label)}</b><small>${esc(sub)}</small></span>${ui('down')}`;
+}
+function renderAcctMenu() {
+  const L = acctList(), c = curAcct();
+  const row = x => {
+    const ok = !S.live || tokOk(x.email);
+    return `<div class="arow2${c === x.email ? ' on' : ''}"><button class="apick" data-acct="${esc(x.email)}">${acctAv(x)}<span class="who"><b>${esc(x.name || x.email)}</b><small>${esc(x.email)}</small></span>${c === x.email ? ui('check') : ''}</button>${S.live ? (ok ? `<button class="icb" data-signout="${esc(x.email)}" title="Sign out of ${esc(x.email)}" aria-label="Sign out of ${esc(x.email)}">${ui('out')}</button>` : `<button class="btn rc" data-reconnect="${esc(x.email)}">Reconnect</button>`) : ''}</div>`;
+  };
+  $('#acctMenu').innerHTML = (L.length > 1 ? `<button class="apick all${c === 'all' ? ' on' : ''}" data-acct="all"><span class="avs">${L.slice(0, 3).map(x => acctAv(x)).join('')}</span><span class="who"><b>All accounts</b><small>Everything in one place</small></span>${c === 'all' ? ui('check') : ''}</button><hr>` : '')
+    + L.map(row).join('') + `<hr><button class="mi" data-act="connect">${ui('plus')}${S.live ? 'Add another Google account' : 'Connect a Google account'}</button>`;
+}
+function setAcct(e) {
+  if (S.live) { A.cur = e; saveAccts(); } else S.dcur = e;
+  S.tdata = null; if (typeof C !== 'undefined') C.data = null;
+  closeMenus(); go(VIEWS[S.view] || VX[S.view] ? (S.view === 'course' ? 'classroom' : S.view) : 'home');
+}
+function closeMenus(except) {
+  for (const m of $$('.menu')) if (m !== except) { m.hidden = true; m.closest('.menu-wrap')?.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', 'false'); }
+}
+function toggleMenu(id, render) {
+  const m = $('#' + id), open = m.hidden;
+  closeMenus(m);
+  if (open) render?.();
+  m.hidden = !open; m.closest('.menu-wrap')?.querySelector('[aria-expanded]')?.setAttribute('aria-expanded', String(open));
 }
 function renderChrome() {
   syncNav(); renderCrumbs(); renderAccount();
   $('#sortLab').textContent = SORTS[S.sort][0];
-  $('#sortWrap').hidden = S.view === 'search' || S.view === 'topics';
+  $('#sortWrap').hidden = S.view === 'search' || S.view === 'topics' || S.view === 'storage' || !!VX[S.view]?.noSort;
   const seg = $('#seg'); seg.dataset.v = S.layout;
   $$('button', seg).forEach(b => b.setAttribute('aria-pressed', b.dataset.layout === S.layout));
   let dismissed = false; try { dismissed = sessionStorage.getItem('folio.banner') === '1'; } catch {}
@@ -228,7 +311,7 @@ function renderChrome() {
 
 /* ---------- content ---------- */
 function thumbImg(f) {
-  const url = S.live ? (f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s800') : null) : f.thumb;
+  const url = S.live && !f.thumb ? (f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s800') : null) : f.thumb;
   return url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer" class="${loadedImgs.has(url) ? 'in' : ''}">` : '';
 }
 const folderArt = () => `<span class="fold"><svg viewBox="0 0 120 92" aria-hidden="true"><path d="M8 16a7 7 0 0 1 7-7h27l9 9h54a7 7 0 0 1 7 7v54a7 7 0 0 1-7 7H15a7 7 0 0 1-7-7z" style="fill:var(--kc)" opacity=".45"/><g class="pp"><rect x="20" y="20" width="80" height="54" rx="3" fill="#fff"/><rect x="28" y="30" width="44" height="4" rx="2" fill="#d5d8dc"/><rect x="28" y="38" width="60" height="4" rx="2" fill="#e4e6e9"/></g><path d="M6 38a7 7 0 0 1 7-7h94a7 7 0 0 1 7 7v40a7 7 0 0 1-7 7H13a7 7 0 0 1-7-7z" style="fill:var(--kc)"/></svg></span>`;
@@ -238,11 +321,12 @@ function metaLine(f) {
   const o = ownerName(f);
   return o && o !== 'You' ? `${t} · ${o}` : t;
 }
+function adot(f) { const a = multi() && curAcct() === 'all' && acctOf(f._acct); return a ? `<i class="adot" style="--ac:${a.color}" title="${esc(a.email)}"></i>` : ''; }
 function card(f, big) {
   const k = kindOf(f.mimeType), key = f.id + (big ? ':b' : ''), fresh = !S.seen.has(key);
   return `<article class="card k-${k}${big ? ' big' : ''}${fresh ? ' new' : ''}" data-id="${esc(f.id)}" data-key="${esc(key)}" tabindex="0" style="--i:${Math.min(ci++, 16)}" aria-label="${esc(f.name)}, ${KIND[k][0]}">
 <div class="thumb">${k === 'folder' ? folderArt() : `<span class="ph">${icon(k, 44)}</span>${thumbImg(f)}<span class="peek">${ui('eye')}Preview</span>`}</div>
-<div class="cap">${icon(k, 18)}<div class="nm"><b>${esc(f.name)}</b><small>${esc(metaLine(f))}</small></div>${f.starred ? `<span class="st" title="Starred">${ui('starf')}</span>` : ''}</div></article>`;
+<div class="cap">${icon(k, 18)}<div class="nm"><b>${esc(f.name)}</b><small>${adot(f)}${esc(metaLine(f))}</small></div>${f.starred ? `<span class="st" title="Starred">${ui('starf')}</span>` : ''}</div></article>`;
 }
 function bucket(iso) {
   if (!iso) return 'Never opened';
@@ -273,6 +357,7 @@ function listTable(files) {
 function filesBody(files) {
   return groups(files).map(g => `<section class="sec">${g.t ? `<div class="sh"><h2>${esc(g.t)}</h2><span class="ct">${g.f.length}</span></div>` : ''}${S.layout === 'list' ? listTable(g.f) : `<div class="grid">${g.f.map(f => card(f)).join('')}</div>`}</section>`).join('');
 }
+const HOME_EXT = []; // functions returning extra sections for the top of Home
 function homeBody() {
   const recent = S.files.filter(f => f.viewedByMeTime).sort((a, b) => b.viewedByMeTime.localeCompare(a.viewedByMeTime)).slice(0, 6);
   const freshTiles = !S.seen.has('tiles');
@@ -280,12 +365,13 @@ function homeBody() {
     const latest = S.files.find(f => kindOf(f.mimeType) === k);
     return `<button class="tile k-${k}${freshTiles ? ' new' : ''}" data-go="${viewFor(k)}" style="--i:${i}"><span class="ico">${icon(k, 24)}</span><span><b>${KIND[k][1]}</b><small>${latest ? 'Latest: ' + esc(latest.name) : 'Browse ' + KIND[k][1].toLowerCase()}</small></span>${ui('arrow')}</button>`;
   }).join('');
-  return (recent.length ? `<section class="sec"><div class="sh"><h2>Jump back in</h2><div class="sh-nav"><button class="icb" data-scroll="-1" aria-label="Scroll back">${ui('left')}</button><button class="icb" data-scroll="1" aria-label="Scroll forward">${ui('right')}</button></div></div><div class="rail">${recent.map(f => card(f, true)).join('')}</div></section>` : '')
+  return HOME_EXT.map(fn => fn()).join('') + (recent.length ? `<section class="sec"><div class="sh"><h2>Jump back in</h2><div class="sh-nav"><button class="icb" data-scroll="-1" aria-label="Scroll back">${ui('left')}</button><button class="icb" data-scroll="1" aria-label="Scroll forward">${ui('right')}</button></div></div><div class="rail">${recent.map(f => card(f, true)).join('')}</div></section>` : '')
     + `<section class="sec"><div class="sh"><h2>Browse by type</h2></div><div class="tiles">${tiles}</div></section>`
     + filesBody(S.files);
 }
 function viewHead() {
   let t, p, acts = '';
+  if (VX[S.view]?.head) { const h = VX[S.view].head(); return `<div class="vh${h.cls ? ' ' + h.cls : ''}"${h.style ? ` style="${h.style}"` : ''}><div><h1>${h.t}</h1><p>${h.p}</p></div>${h.acts || ''}</div>`; }
   if (S.view === 'search') { t = `Results for “${esc(S.query)}”`; p = S.live ? 'Matching file names and contents across your Drive.' : 'Matching file names in the sample workspace.'; }
   else if (S.view === 'folder') { t = esc(S.trail.at(-1).name); p = S.trail.length > 1 ? 'In ' + S.trail.slice(0, -1).map(x => esc(x.name)).join(' / ') : 'Folder'; }
   else if (S.view === 'topic') {
@@ -298,18 +384,30 @@ function viewHead() {
   return `<div class="vh"><div><h1>${t}</h1><p>${p}</p></div>${acts}</div>`;
 }
 function emptyState() {
+  if (VX[S.view]?.empty) { const m = VX[S.view].empty(); return `<div class="state"><div class="art">${m[2] || ui('info')}</div><h3>${m[0]}</h3><p>${m[1]}</p>${m[3] || ''}</div>`; }
   const k = VIEWS[S.view]?.kind || (S.view === 'folder' ? 'folder' : 'file');
   const m = { topics: ['No topics yet', 'Once you have a few files in Drive, Folio will group them here.'], topic: ['Nothing in this topic', 'Its files may have been renamed or removed. Go back to Topics to refresh.'], starred: ['Nothing starred yet', 'Star files in Google Drive and they’ll gather here.'], search: ['No results', 'Try a shorter search, or a word that appears inside the document.'], folder: ['This folder is empty', 'Files added to it in Drive will show up here.'], shared: ['Nothing shared with you yet', 'When someone shares a file with you, it appears here.'] }[S.view]
     || [`No ${KIND[k][1].toLowerCase()} yet`, 'Files you create or upload in Google Drive will appear here.'];
   return `<div class="state"><div class="art">${icon(k, 30)}</div><h3>${m[0]}</h3><p>${m[1]}</p></div>`;
 }
+const skeleton = () => `<div class="sec"><div class="grid">${Array.from({ length: 12 }, () => '<div class="card sk"><div class="thumb"></div><div class="bar"></div><div class="bar"></div></div>').join('')}</div></div>`;
+function storageBody() {
+  const max = Math.max(...S.files.map(f => +f.quotaBytesUsed || +f.size || 0), 1);
+  return `<section class="sec"><table class="tbl stack sz"><thead><tr><th>Name</th><th>Owner</th><th>Last modified</th><th class="r">Size</th></tr></thead><tbody>${S.files.map(f => {
+    const k = kindOf(f.mimeType), b = +f.quotaBytesUsed || +f.size || 0, key = f.id + ':s', fresh = !S.seen.has(key);
+    return `<tr class="row${fresh ? ' new' : ''}" data-id="${esc(f.id)}" data-key="${esc(key)}" tabindex="0" style="--i:${Math.min(ci++, 20)};--w:${(b / max * 100).toFixed(1)}%"><td><div class="n">${icon(k, 20)}<span>${esc(f.name)}</span></div><i class="szbar k-${k}"></i></td><td>${esc(ownerName(f) || '—')}</td><td>${esc(ago(f.modifiedTime))}</td><td class="r">${b ? fmtSize(b) : '—'}</td></tr>`;
+  }).join('')}</tbody></table></section>`;
+}
 function renderContent() {
   ci = 0;
   let body;
-  if (S.err) body = `<div class="state"><div class="art">${ui('info')}</div><h3>Couldn’t load your files</h3><p>${esc(S.err)}</p><button class="btn" data-act="retry">${ui('refresh')}Try again</button></div>`;
-  else if (S.view === 'topics' ? !S.topics.length && S.busy : !S.files.length && S.busy) body = `<div class="sec"><div class="grid">${Array.from({ length: 12 }, () => '<div class="card sk"><div class="thumb"></div><div class="bar"></div><div class="bar"></div></div>').join('')}</div></div>`;
+  const vx = VX[S.view];
+  if (S.err === 'reconnect') body = `<div class="state"><div class="art">${ui('user')}</div><h3>This account needs to reconnect</h3><p>Google sessions last about an hour. Reconnect to keep going, or switch to another account.</p><button class="btn primary" data-reconnect="${esc(curAcct())}">Reconnect ${esc(curAcct())}</button></div>`;
+  else if (S.err) body = `<div class="state"><div class="art">${ui('info')}</div><h3>Couldn’t load this</h3><p>${esc(S.err)}</p><button class="btn" data-act="retry">${ui('refresh')}Try again</button></div>`;
+  else if (vx) body = vx.has() ? vx.body() : S.busy ? (vx.skeleton?.() || skeleton()) : emptyState();
+  else if (S.view === 'topics' ? !S.topics.length && S.busy : !S.files.length && S.busy) body = skeleton();
   else if (S.view === 'topics' ? !S.topics.length : !S.files.length) body = emptyState();
-  else body = S.view === 'home' ? homeBody() : S.view === 'topics' ? topicsBody() : filesBody(S.files);
+  else body = S.view === 'home' ? homeBody() : S.view === 'topics' ? topicsBody() : S.view === 'storage' ? storageBody() : filesBody(S.files);
   $('#view').innerHTML = viewHead() + body + '<div id="sentinel"></div>';
   $$('#view [data-key]').forEach(el => S.seen.add(el.dataset.key));
   if (S.view === 'home' && S.files.length) S.seen.add('tiles');
@@ -336,8 +434,8 @@ function go(view) {
 function enterFolder(f) {
   if (S.view === 'folder') {
     const i = S.trail.findIndex(t => t.id === f.id);
-    S.trail = i >= 0 ? S.trail.slice(0, i + 1) : [...S.trail, { id: f.id, name: f.name }];
-  } else S.trail = [{ id: f.id, name: f.name }];
+    S.trail = i >= 0 ? S.trail.slice(0, i + 1) : [...S.trail, { id: f.id, name: f.name, acct: f._acct }];
+  } else S.trail = [{ id: f.id, name: f.name, acct: f._acct }];
   go('folder');
 }
 function activate(f, el) {
@@ -355,6 +453,9 @@ function previewUrl(f) {
   if (f.mimeType === MIME.slide) return `https://docs.google.com/presentation/d/${id}/preview`;
   return `https://drive.google.com/file/d/${id}/preview` + (k === 'video' ? '?autoplay=0' : '');
 }
+function previewSrc(f) {
+  return withAuthuser(previewUrl(f), f._acct);
+}
 function infoHtml(f, k) {
   const o = f.owners?.[0], lm = f.lastModifyingUser, par = f.parents?.[0];
   const loc = par ? (S.cache.get(par)?.name || (par === 'root' || !S.live ? 'My Drive' : '—')) : '—';
@@ -368,7 +469,16 @@ function infoHtml(f, k) {
     ['Location', esc(loc)],
     ['Access', f.shared || f.sharedWithMe ? 'Shared' : 'Only you'],
   ];
-  return `<div class="pi-in"><h4>Details</h4><dl>${rows.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')}</dl><h4>Actions</h4><div class="acts"><button class="btn" data-act="copy">${ui('link')}Copy link</button>${S.live && f.webContentLink ? `<a class="btn" href="${esc(f.webContentLink)}" target="_blank" rel="noopener">${ui('dl')}Download</a>` : ''}</div>${S.live ? '' : '<p class="note">This is a sample file. Connect Google Workspace to preview your real documents here.</p>'}</div>`;
+  if (multi() && acctOf(f._acct)) rows.unshift(['Account', `<span class="o">${acctAv(acctOf(f._acct))}${esc(acctOf(f._acct).name)}</span>`]);
+  const exp = EXPORTS[k] && f.mimeType?.startsWith(G);
+  const acts = [
+    `<button class="btn" data-act="star">${ui(f.starred ? 'starf' : 'star')}${f.starred ? 'Unstar' : 'Star'}</button>`,
+    `<button class="btn" data-act="rename">${ui('pencil')}Rename</button>`,
+    `<button class="btn" data-act="download">${ui('dl')}${exp ? 'Download as…' : 'Download'}</button>`,
+    `<button class="btn" data-act="copy">${ui('link')}Copy link</button>`,
+    `<button class="btn danger" data-act="trash">${ui('trash')}Move to trash</button>`,
+  ].join('');
+  return `<div class="pi-in"><h4>Details</h4><dl>${rows.map(([t, v]) => `<dt>${t}</dt><dd>${v}</dd>`).join('')}</dl><h4>Actions</h4><div class="acts">${acts}</div>${S.live ? '' : '<p class="note">This is a sample file. Changes here stay in this browser tab. Connect Google Workspace to work with your real files.</p>'}</div>`;
 }
 function fillPreview(dir) {
   const f = P.list[P.i], k = kindOf(f.mimeType), pv = $('#pv'), st = $('#pvStage');
@@ -381,8 +491,8 @@ function fillPreview(dir) {
   $('#pvPrev').disabled = P.i <= 0;
   $('#pvNext').disabled = P.i >= P.list.length - 1;
   $('#pvOpenL').textContent = 'Open in ' + appName(k);
-  $('#pvEdit').hidden = f.mimeType !== MIME.doc;
-  $('#pvOpen').href = S.live && f.webViewLink ? f.webViewLink : '#';
+  $('#pvEdit').hidden = f.mimeType !== MIME.doc && f.mimeType !== MIME.sheet;
+  $('#pvOpen').href = S.live && f.webViewLink ? withAuthuser(f.webViewLink, f._acct) : '#';
   $('#pvInfo').innerHTML = infoHtml(f, k);
   st.classList.remove('ready');
   if (S.live) {
@@ -391,7 +501,7 @@ function fillPreview(dir) {
     fr.title = 'Preview of ' + f.name;
     fr.allow = 'autoplay; fullscreen';
     fr.addEventListener('load', () => st.classList.add('ready'), { once: true });
-    fr.src = previewUrl(f);
+    fr.src = previewSrc(f);
     st.append(fr);
   } else {
     st.innerHTML = DEMO.render(f, icon(k, 56), f.size ? fmtSize(+f.size) : '');
@@ -440,6 +550,7 @@ function closePreview() {
 function step(d) { const n = P.i + d; if (n < 0 || n >= P.list.length) return; P.i = n; fillPreview(d); }
 
 /* ---------- command palette ---------- */
+const PAL_EXT = []; // functions (query) => array of { ic, label, meta, fn } with a .title
 let palItems = [], palSel = 0, palTimer = 0, palRemote = [];
 function openPal() {
   const p = $('#pal'); if (!p.hidden) return;
@@ -458,6 +569,7 @@ function renderPal() {
   if (!lx || 'new document'.includes(lx) || 'create'.startsWith(lx)) { palItems.push({ t: 'new' }); h += '<div class="pal-g">Create</div>' + item(ui('plus'), 'New document', 'Opens the editor'); }
   if (lx) { palItems.push({ t: 'search', q: x }); h += '<div class="pal-g">Search</div>' + item(ui('search'), `Search ${S.live ? 'Drive' : 'files'} for “${esc(x)}”`, ''); }
   if (files.length) { h += `<div class="pal-g">${lx ? 'Files' : 'Recently opened'}</div>`; for (const f of files) { palItems.push({ t: 'file', f }); h += item(icon(kindOf(f.mimeType), 18), esc(f.name), esc(ago(f.viewedByMeTime || f.modifiedTime))); } }
+  for (const ext of PAL_EXT) { const items = ext(lx); if (items.length) { h += `<div class="pal-g">${items.title}</div>`; for (const x of items) { palItems.push({ t: 'fn', fn: x.fn }); h += item(x.ic, esc(x.label), esc(x.meta || '')); } } }
   if (navs.length) { h += '<div class="pal-g">Go to</div>'; for (const id of navs) { palItems.push({ t: 'go', id }); h += item(VIEWS[id].kind ? icon(VIEWS[id].kind, 18) : ui(VIEWS[id].ico), esc(VIEWS[id].label), ''); } }
   $('#palList').innerHTML = h || `<div class="pal-empty">No matches for “${esc(x)}”</div>`;
   palSel = Math.max(0, Math.min(palSel, palItems.length - 1));
@@ -470,6 +582,7 @@ function runPal(i) {
   const it = palItems[i]; if (!it) return;
   closePal();
   if (it.t === 'new') openEditor(null);
+  else if (it.t === 'fn') it.fn();
   else if (it.t === 'search') { S.query = it.q; go('search'); }
   else if (it.t === 'go') go(it.id);
   else activate(it.f, document.querySelector(`.card[data-id="${CSS.escape(it.f.id)}"]`));
@@ -481,9 +594,9 @@ function palInput() {
   if (!S.live || x.length < 2) return;
   palTimer = setTimeout(async () => {
     try {
-      const r = await api('files', { q: `${NOT_TRASH} and name contains '${qesc(x)}'`, pageSize: 8, fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true });
+      const rs = await Promise.allSettled(activeAccts().map(a => api('files', { q: `${NOT_TRASH} and name contains '${qesc(x)}'`, pageSize: 8, fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true }, a.email).then(r => (r.files || []).map(f => (f._acct = a.email, f)))));
       if ($('#palIn').value.trim() !== x) return;
-      palRemote = r.files || []; palRemote.forEach(f => S.cache.set(f.id, f)); renderPal();
+      palRemote = rs.flatMap(r => r.status === 'fulfilled' ? r.value : []); palRemote.forEach(f => S.cache.set(f.id, f)); renderPal();
     } catch {}
   }, 240);
 }
@@ -508,7 +621,7 @@ function openSetup() {
   $('#setup').hidden = false;
   $('#cid').focus();
 }
-let pendingWrite = null;
+let pending = null;
 async function getTokenClient() {
   const id = clientId();
   if (!id) { openSetup(); return null; }
@@ -518,54 +631,82 @@ async function getTokenClient() {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: id, scope: SCOPE, callback: onToken,
       error_callback: e => {
-        if (pendingWrite) { pendingWrite(false); pendingWrite = null; }
-        toast(e?.type === 'popup_closed' ? 'The Google window closed before finishing.' : e?.type === 'popup_failed_to_open' ? 'Your browser blocked the Google window. Allow pop-ups and try again.' : 'Google sign-in didn’t complete.');
+        const p = pending; pending = null; p?.resolve(false);
+        toast(e?.type === 'popup_closed' ? 'The Google window closed before finishing.' : e?.type === 'popup_failed_to_open' ? 'Your browser blocked the Google window. Allow pop-ups for this page and try again.' : 'Google sign-in didn’t complete.');
       },
     });
     tokenClientId = id;
   }
   return tokenClient;
 }
-async function connect() { const tc = await getTokenClient(); if (tc) tc.requestAccessToken(); }
-function onToken(r) {
-  const pw = pendingWrite; pendingWrite = null;
-  if (r.error) { pw?.(false); toast('Google declined the request: ' + r.error); return; }
-  const o = google.accounts.oauth2;
-  if (!o.hasGrantedAllScopes(r, SCOPE) && !o.hasGrantedAllScopes(r, WRITE)) { pw?.(false); toast('Folio needs read access to Drive to show your files.'); return; }
-  S.token = r.access_token; S.scopes = String(r.scope || '').split(' ');
-  try { sessionStorage.setItem('folio.tok', JSON.stringify({ t: r.access_token, s: r.scope, exp: Date.now() + (r.expires_in - 60) * 1000 })); } catch {}
-  if (pw) { const ok = S.scopes.includes(WRITE); if (!ok) toast('Google didn’t grant edit access, so Folio can’t save to Drive.'); pw(ok); return; }
-  enterLive(true);
-}
-async function ensureWrite() {
-  if (S.scopes.includes(WRITE)) return true;
-  const ok = await ask({ title: 'Let Folio save to your Drive?', body: 'So far Folio can only read your files. To save documents and folders, Google will ask you to let Folio edit files in your Drive. Folio only changes what you choose to save.', actions: [{ label: 'Not now', value: false }, { label: 'Continue to Google', value: true, primary: true }] });
-  if (!ok) return false;
+// Adds a Google account. Extra scopes (such as Classroom) can be requested in the same step.
+async function connect(extra = []) {
   const tc = await getTokenClient(); if (!tc) return false;
-  return new Promise(res => { pendingWrite = res; tc.requestAccessToken({ scope: `${SCOPE} ${WRITE}`, include_granted_scopes: true }); });
+  return new Promise(res => { pending = { mode: 'add', want: extra, resolve: res }; tc.requestAccessToken({ prompt: 'select_account', scope: [SCOPE, ...extra].join(' ') }); });
 }
-async function enterLive(fresh) {
-  S.live = true; seedCache();
-  go(VIEWS[S.view] ? S.view : 'home');
+// Asks Google for more access (or a fresh token) for one account.
+async function grant(email, want = [], why) {
+  if (hasScopes(email, want) && hasScopes(email, [])) return true;
+  if (why) { const ok = await ask(why); if (!ok) return false; }
+  const tc = await getTokenClient(); if (!tc) return false;
+  return new Promise(res => { pending = { mode: 'grant', email, want, resolve: res }; tc.requestAccessToken({ scope: [SCOPE, ...want].join(' '), include_granted_scopes: true, login_hint: email, prompt: '' }); });
+}
+const reconnect = email => grant(email, (acctOf(email)?.scopes || []).filter(x => x !== SCOPE));
+async function onToken(r) {
+  const p = pending; pending = null;
+  if (r.error) { p?.resolve(false); toast(/admin|policy/i.test(r.error) ? 'Your school or company blocks this app. Ask your admin to allow it, or use another account.' : 'Google declined the request: ' + r.error); return; }
+  const scopes = String(r.scope || '').split(' ');
+  if (!scopes.includes(SCOPE) && !scopes.includes(WRITE)) { p?.resolve(false); toast('Folio needs read access to Drive to show your files.'); return; }
+  let about;
   try {
-    const a = await api('about', { fields: 'user(displayName,emailAddress,photoLink),storageQuota' });
-    S.user = a.user; S.quota = a.storageQuota;
-    renderAccount(); renderCrumbs();
-    if (fresh) toast(`Connected as ${a.user?.emailAddress || a.user?.displayName || 'your Google account'}.`);
-  } catch {}
+    const x = await fetch(apiUrl('about', { fields: 'user(displayName,emailAddress,photoLink),storageQuota' }), { headers: { Authorization: 'Bearer ' + r.access_token } });
+    if (!x.ok) throw 0; about = await x.json();
+  } catch { p?.resolve(false); toast('Signed in, but Folio couldn’t read your Drive profile. Check the Drive API is enabled.'); return; }
+  const u = about.user || {}, email = u.emailAddress || 'account';
+  let a = A.list.find(x => x.email === email);
+  if (!a) { a = { email, color: ACOLORS[A.list.length % ACOLORS.length] }; A.list.push(a); }
+  a.name = u.displayName || email; a.photo = u.photoLink || ''; a.scopes = scopes;
+  A.tok[email] = { t: r.access_token, exp: Date.now() + (r.expires_in - 60) * 1000, scopes };
+  A.quota[email] = about.storageQuota;
+  const wasLive = S.live;
+  S.live = true; saveAccts();
+  if (p?.mode === 'grant') {
+    const ok = email === p.email && p.want.every(x => scopes.includes(x));
+    if (email !== p.email) toast(`You picked ${email}, so that account is connected now too.`);
+    else if (!ok) toast('Google didn’t grant everything Folio asked for.');
+    renderChrome(); p.resolve(ok);
+    if (S.err === 'reconnect' || !wasLive) go(VIEWS[S.view] || VX[S.view] ? S.view : 'home');
+    return;
+  }
+  if (!wasLive) seedCache();
+  if (A.list.length > 1) A.cur = 'all';
+  saveAccts(); S.tdata = null; if (typeof C !== 'undefined') C.data = null;
+  toast(`Connected ${email}.`);
+  p?.resolve(true);
+  go(VIEWS[S.view] || VX[S.view] ? (S.view === 'course' || S.view === 'topic' || S.view === 'folder' ? 'home' : S.view) : 'home');
 }
-function disconnect(msg) {
-  S.live = false; S.token = null; S.user = null; S.quota = null; S.scopes = [];
-  try { sessionStorage.removeItem('folio.tok'); } catch {}
-  seedCache(); go('home');
-  if (msg) toast(msg);
+function ensureWrite(email = defAcct()) {
+  if (!S.live) return Promise.resolve(false);
+  return grant(email, [WRITE], hasScopes(email, [WRITE]) ? null : { title: 'Let Folio save to your Drive?', body: `So far Folio can only read files in ${email}. To save, upload or organize, Google will ask you to let Folio edit files in that Drive. Folio only changes what you choose.`, actions: [{ label: 'Not now', value: false }, { label: 'Continue to Google', value: true, primary: true }] });
+}
+function signOut(email) {
+  try { google.accounts.oauth2.revoke(A.tok[email]?.t, () => {}); } catch {}
+  A.list = A.list.filter(a => a.email !== email); delete A.tok[email]; delete A.quota[email];
+  if (A.cur === email) A.cur = 'all';
+  saveAccts(); S.live = liveAccts().length > 0;
+  seedCache(); if (typeof C !== 'undefined') C.data = null;
+  toast(`Signed out of ${email}.`); closeMenus(); go('home');
+}
+async function refreshQuotas() {
+  await Promise.allSettled(liveAccts().map(async a => { const r = await api('about', { fields: 'storageQuota,user(displayName,photoLink)' }, a.email); A.quota[a.email] = r.storageQuota; if (r.user) { a.name = r.user.displayName || a.name; a.photo = r.user.photoLink || a.photo; } }));
+  saveAccts(); renderAccount();
 }
 
 /* ---------- topics ---------- */
 // Order matters: when two topics score the same, the earlier one wins.
 const TOPIC_RULES = [
   ['legal', 'Legal & compliance', '#e0483e', 'agreement agreements contract contracts lease nda msa terms policy policies compliance soc gdpr legal addendum privacy audit license licence'],
-  ['school', 'School & study', '#2f6fe4', 'homework assignment assignments essay essays lecture lectures syllabus exam exams midterm quiz course coursework class semester thesis lab chapter worksheet study revision dissertation'],
+  ['school', 'School & study', '#2f6fe4', 'homework assignment assignments essay essays lecture lectures syllabus exam exams midterm quiz course coursework class semester thesis lab chapter worksheet study revision dissertation notes rubric chemistry calculus biology physics history literature algebra geometry titration stoichiometry derivatives gatsby problem set schedule finals'],
   ['people', 'People & hiring', '#7a5af5', 'hiring hire headcount onboarding candidate candidates recruiting recruitment offer benefits offsite rsvp team org orgchart performance'],
   ['sales', 'Sales & customers', '#d4457d', 'sales pipeline customer customers crm deal deals account accounts kickoff prospect prospects feedback survey renewal client clients proposal'],
   ['design', 'Design & brand', '#e39a12', 'design brand branding mockup mockups hero logo ui ux figma assets wireframe wireframes palette illustration'],
@@ -622,26 +763,30 @@ function classify(files, folderNames) {
     .sort((a, b) => (a.id === 'other') - (b.id === 'other') || b.files.length - a.files.length);
 }
 async function topicCorpus() {
-  if (S.tdata && S.tdata.live === S.live && Date.now() - S.tdata.at < 5 * 60e3) return S.tdata;
+  if (S.tdata && S.tdata.live === S.live && S.tdata.cur === curAcct() && Date.now() - S.tdata.at < 5 * 60e3) return S.tdata;
   let files = [], folders = [];
   if (!S.live) {
     await new Promise(r => setTimeout(r, 420));
-    files = DEMO.files.filter(f => kindOf(f.mimeType) !== 'folder');
+    files = DEMO.files.filter(f => kindOf(f.mimeType) !== 'folder' && (curAcct() === 'all' || f._acct === curAcct()));
     folders = DEMO.files.filter(f => kindOf(f.mimeType) === 'folder');
   } else {
-    let tok = null;
-    for (let i = 0; i < 3; i++) {
-      const p = { q: `${NOT_TRASH} and mimeType!='${MIME.folder}' and mimeType!='${G}shortcut'`, pageSize: 100, orderBy: 'modifiedTime desc', fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true, spaces: 'drive' };
-      if (tok) p.pageToken = tok;
-      const r = await api('files', p);
-      files.push(...(r.files || [])); tok = r.nextPageToken;
-      if (!tok) break;
-    }
-    const fr = await api('files', { q: `${KQ.folder} and ${NOT_TRASH}`, pageSize: 400, fields: 'files(id,name)', spaces: 'drive' });
-    folders = fr.files || [];
+    const per = Math.max(100, Math.round(300 / Math.max(1, activeAccts().length)));
+    await Promise.all(activeAccts().map(async ({ email: e }) => {
+      let tok = null, got = 0;
+      while (got < per) {
+        const p = { q: `${NOT_TRASH} and mimeType!='${MIME.folder}' and mimeType!='${G}shortcut'`, pageSize: 100, orderBy: 'modifiedTime desc', fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true, spaces: 'drive' };
+        if (tok) p.pageToken = tok;
+        const r = await api('files', p, e);
+        const fs = (r.files || []).map(f => (f._acct = e, f));
+        files.push(...fs); got += fs.length; tok = r.nextPageToken;
+        if (!tok) break;
+      }
+      const fr = await api('files', { q: `${KQ.folder} and ${NOT_TRASH}`, pageSize: 400, fields: 'files(id,name)', spaces: 'drive' }, e);
+      folders.push(...(fr.files || []));
+    }));
   }
   files.forEach(f => S.cache.set(f.id, f));
-  S.tdata = { at: Date.now(), live: S.live, count: files.length, topics: classify(files, new Map(folders.map(f => [f.id, f.name]))) };
+  S.tdata = { at: Date.now(), live: S.live, cur: curAcct(), count: files.length, topics: classify(files, new Map(folders.map(f => [f.id, f.name]))) };
   return S.tdata;
 }
 async function topicList() {
@@ -667,35 +812,41 @@ function topicsBody() {
   const n = S.tdata?.count || 0;
   return `<p class="tnote">${ui('spark')}<span>${S.live ? `Sorted from your ${n} most recently edited files.` : `Sorted from the ${n} sample files.`} Open a topic to save it to Drive as a folder of shortcuts; your files stay where they are.</span></p><div class="tgrid">${cards}</div>`;
 }
-async function findOrCreateFolder(name, parent) {
-  const r = await api('files', { q: `name='${qesc(name)}' and '${qesc(parent)}' in parents and ${KQ.folder} and ${NOT_TRASH}`, fields: 'files(id)', pageSize: 1 });
+async function findOrCreateFolder(name, parent, e) {
+  const r = await api('files', { q: `name='${qesc(name)}' and '${qesc(parent)}' in parents and ${KQ.folder} and ${NOT_TRASH}`, fields: 'files(id)', pageSize: 1 }, e);
   if (r.files?.[0]) return r.files[0].id;
-  return (await apiJson('POST', 'files', { fields: 'id' }, { name, mimeType: MIME.folder, parents: [parent] })).id;
+  return (await apiJson('POST', 'files', { fields: 'id' }, { name, mimeType: MIME.folder, parents: [parent] }, e)).id;
 }
 async function saveTopic() {
   const t = S.topics.find(x => x.id === S.topic?.id); if (!t) return;
   if (!S.live) return toast('Connect Google Workspace to save topics as Drive folders.');
   const ok = await ask({ title: `Save “${t.name}” to Drive?`, body: `Folio will create a folder called “${t.name}” inside a “Folio topics” folder in your Drive, holding shortcuts to these ${t.files.length} files. Your original files stay exactly where they are.`, actions: [{ label: 'Cancel', value: false }, { label: 'Create folder', value: true, primary: true }] });
-  if (!ok || !(await ensureWrite())) return;
+  if (!ok) return;
+  const byAcct = new Map();
+  for (const f of t.files) { const e = f._acct || defAcct(); if (!byAcct.has(e)) byAcct.set(e, []); byAcct.get(e).push(f); }
+  for (const e of byAcct.keys()) if (!(await ensureWrite(e))) return;
   const btn = $('[data-act="save-topic"]'), lab = btn?.querySelector('span');
   if (btn) btn.disabled = true;
   try {
-    if (lab) lab.textContent = 'Creating folder…';
-    const folder = await findOrCreateFolder(t.name, await findOrCreateFolder('Folio topics', 'root'));
-    const ex = await api('files', { q: `'${qesc(folder)}' in parents and ${NOT_TRASH} and mimeType='${G}shortcut'`, pageSize: 1000, fields: 'files(shortcutDetails(targetId))' });
-    const have = new Set((ex.files || []).map(f => f.shortcutDetails?.targetId));
-    const todo = t.files.filter(f => !have.has(f.id)), total = todo.length;
     let done = 0;
-    const worker = async () => {
-      while (todo.length) {
-        const f = todo.shift();
-        await apiJson('POST', 'files', { supportsAllDrives: true, fields: 'id' }, { name: f.name, mimeType: G + 'shortcut', parents: [folder], shortcutDetails: { targetId: f.id } });
-        done++; if (lab) lab.textContent = `Adding shortcuts… ${done} of ${total}`;
-      }
-    };
-    await Promise.all([worker(), worker(), worker()]);
+    const total = t.files.length;
+    for (const [e, list] of byAcct) {
+      if (lab) lab.textContent = 'Creating folder…';
+      const folder = await findOrCreateFolder(t.name, await findOrCreateFolder('Folio topics', 'root', e), e);
+      const ex = await api('files', { q: `'${qesc(folder)}' in parents and ${NOT_TRASH} and mimeType='${G}shortcut'`, pageSize: 1000, fields: 'files(shortcutDetails(targetId))' }, e);
+      const have = new Set((ex.files || []).map(f => f.shortcutDetails?.targetId));
+      const todo = list.filter(f => !have.has(f.id));
+      const worker = async () => {
+        while (todo.length) {
+          const f = todo.shift();
+          await apiJson('POST', 'files', { supportsAllDrives: true, fields: 'id' }, { name: f.name, mimeType: G + 'shortcut', parents: [folder], shortcutDetails: { targetId: f.id } }, e);
+          done++; if (lab) lab.textContent = `Adding shortcuts… ${done} of ${total}`;
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+    }
     if (lab) lab.textContent = 'Saved to Drive';
-    toast(done ? `Saved “${t.name}” to Drive › Folio topics with ${done} shortcut${done === 1 ? '' : 's'}.` : `“${t.name}” in Drive is already up to date.`);
+    toast(done ? `Saved “${t.name}” to Drive › Folio topics with ${done} shortcut${done === 1 ? '' : 's'}${byAcct.size > 1 ? ` across ${byAcct.size} accounts` : ''}.` : `“${t.name}” in Drive is already up to date.`);
   } catch (e) {
     if (btn) btn.disabled = false;
     if (lab) lab.textContent = 'Save to Drive as folder';
@@ -705,19 +856,23 @@ async function saveTopic() {
 
 /* ---------- dialog ---------- */
 let dlgRes = null;
-function ask({ title, body, actions }) {
+function ask({ title, body, html, actions, input, cls = '' }) {
   dlgRes?.(undefined);
   ask.actions = actions;
-  $('#dlgT').textContent = title; $('#dlgB').textContent = body;
+  $('#dlgT').textContent = title;
+  $('.dlg-box').className = 'dlg-box ' + cls;
+  if (html) $('#dlgB').innerHTML = html; else $('#dlgB').textContent = body || '';
+  const inp = $('#dlgIn');
+  inp.hidden = !input; if (input) { inp.value = input.value || ''; inp.setAttribute('aria-label', input.label || title); }
   $('#dlgA').innerHTML = actions.map((a, i) => `<button class="btn${a.primary ? ' primary' : ''}${a.danger ? ' danger' : ''}" data-dlg="${i}">${esc(a.label)}</button>`).join('');
   const back = document.activeElement;
   $('#dlg').hidden = false;
-  ($$('#dlgA button').find((b, i) => actions[i].primary) || $('#dlgA button:last-child')).focus();
-  return new Promise(res => { dlgRes = v => { dlgRes = null; $('#dlg').hidden = true; back?.focus?.({ preventScroll: true }); res(v); }; });
+  if (input) { inp.focus(); inp.select(); } else ($$('#dlgA button').find((b, i) => actions[i].primary) || $('#dlgA button:last-child')).focus();
+  return new Promise(res => { dlgRes = v => { dlgRes = null; $('#dlg').hidden = true; back?.focus?.({ preventScroll: true }); res(input && v ? (v === true ? inp.value.trim() : v) : v); }; });
 }
 
 /* ---------- editor ---------- */
-const E = { open: false, file: null, dirty: false, loadedMod: null, confirmed: false, changed: false, busy: false, range: null };
+const E = { acct: null, open: false, file: null, dirty: false, loadedMod: null, confirmed: false, changed: false, busy: false, range: null };
 const BLOCK_TAGS = 'p,h1,h2,h3,h4,h5,h6,ul,ol,li,table,div,blockquote,pre';
 const MAP = { P: 'p', H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h3', H5: 'h3', H6: 'h3', UL: 'ul', OL: 'ol', LI: 'li', BLOCKQUOTE: 'blockquote', PRE: 'pre', BR: 'br', A: 'a', B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's', TABLE: 'table', TBODY: 'tbody', THEAD: 'thead', TR: 'tr', TD: 'td', TH: 'th', HR: 'hr', IMG: 'img', CODE: 'code', SUB: 'sub', SUP: 'sup' };
 function unwrapGoogle(h) { try { const u = new URL(h); if (u.hostname === 'www.google.com' && u.pathname === '/url') return u.searchParams.get('q') || h; } catch {} return h; }
@@ -765,11 +920,11 @@ function cleanHtml(html) {
   return out.innerHTML.trim() || '<p><br></p>';
 }
 const wrapDoc = (title, html) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title></head><body>${html}</body></html>`;
-async function upload(method, id, meta, html) {
+async function upload(method, id, meta, html, email, ctype = 'text/html') {
   const b = 'folio_' + Math.random().toString(36).slice(2);
-  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${b}--`;
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: ${ctype}; charset=UTF-8\r\n\r\n${html}\r\n--${b}--`;
   return req(`https://www.googleapis.com/upload/drive/v3/files${id ? '/' + encodeURIComponent(id) : ''}?uploadType=multipart&supportsAllDrives=true&fields=${encodeURIComponent(FILE_FIELDS)}`,
-    { method, headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+    { method, headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body }, 'json', email);
 }
 const clock = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 function setState(text, cls = '') { const s = $('#edState'); s.textContent = text; s.className = 'ed-state ' + cls; }
@@ -783,16 +938,19 @@ function markDirty() {
   E.dirty = true; setState('Unsaved changes', 'dirty');
   clearTimeout(countT); countT = setTimeout(countWords, 250);
 }
-async function openEditor(f) {
+async function openEditor(f, tpl) {
   if (!$('#pv').hidden) { $('#pv').hidden = true; $('#pvStage').innerHTML = ''; }
-  Object.assign(E, { open: true, file: f || null, dirty: false, loadedMod: f?.modifiedTime || null, confirmed: false, busy: false });
+  Object.assign(E, { open: true, file: f || null, acct: f?._acct || newAcct(), dirty: false, loadedMod: f?.modifiedTime || null, confirmed: false, busy: false });
+  $('#ed').classList.remove('focus');
+  renderEdAcct();
   const page = $('#edPage');
   $('#ed').hidden = false; $('#edCopy').hidden = !f;
-  $('#edTitle').value = f ? f.name : 'Untitled document';
+  $('#edTitle').value = f ? f.name : tpl?.title || 'Untitled document';
   if (!reduced.matches) $('.ed-win').animate([{ opacity: 0, transform: 'translateY(18px) scale(.99)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: EASE });
   if (!f) {
-    page.contentEditable = 'true'; page.innerHTML = '<p><br></p>';
-    setState(S.live ? 'New document, not saved yet' : 'New document in the sample workspace');
+    page.contentEditable = 'true'; page.innerHTML = tpl?.html ? cleanHtml(tpl.html) : '<p><br></p>';
+    if (tpl) E.dirty = true;
+    setState(S.live ? 'New document, not saved yet' : 'New document in the sample workspace', tpl ? 'dirty' : '');
     countWords(); updateBar(); $('#edTitle').select(); $('#edTitle').focus();
     return;
   }
@@ -800,7 +958,7 @@ async function openEditor(f) {
   page.innerHTML = '<div class="ed-ld"><span class="spin"></span>Loading document…</div>';
   setState('Loading…');
   try {
-    const html = S.live ? cleanHtml(await apiText(`files/${encodeURIComponent(f.id)}/export`, { mimeType: 'text/html' })) : cleanHtml(f.html || DEMO.render(f));
+    const html = S.live && !f.html ? cleanHtml(await apiText(`files/${encodeURIComponent(f.id)}/export`, { mimeType: 'text/html' }, E.acct)) : cleanHtml(f.html || DEMO.render(f));
     if (E.file !== f || !E.open) return;
     page.innerHTML = html; page.contentEditable = 'true';
     setState(S.live ? 'Opened from Google Docs' : 'Sample document');
@@ -827,9 +985,15 @@ async function closeEditor(force) {
   if (reduced.matches) return done();
   $('.ed-win').animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(14px) scale(.99)' }], { duration: 220, easing: 'ease' }).onfinish = done;
 }
+function newAcct() { return S.newAcct && (!S.live || tokOk(S.newAcct)) ? S.newAcct : defAcct(); }
+function renderEdAcct() {
+  const sel = $('#edAcct'), L = S.live ? liveAccts() : DEMO.accounts;
+  sel.hidden = L.length < 2 || !!E.file;
+  sel.innerHTML = L.map(a => `<option value="${esc(a.email)}"${a.email === E.acct ? ' selected' : ''}>Save to ${esc(a.name || a.email)}</option>`).join('');
+}
 function newParents(asCopy) {
   if (asCopy && E.file?.parents?.length) return { parents: [E.file.parents[0]] };
-  if (S.view === 'folder') return { parents: [S.trail.at(-1).id] };
+  if (S.view === 'folder' && S.trail.at(-1).acct === E.acct) return { parents: [S.trail.at(-1).id] };
   return {};
 }
 function saveDemo(title, html, asCopy) {
@@ -837,7 +1001,7 @@ function saveDemo(title, html, asCopy) {
   const now = new Date().toISOString();
   if (!f || asCopy) {
     const id = 'n' + Date.now();
-    f = { id, mimeType: MIME.doc, _t: 'doc', owners: [{ displayName: 'You', me: true }], lastModifyingUser: { displayName: 'You', me: true }, createdTime: now, parents: [S.view === 'folder' ? S.trail.at(-1).id : 'root'], shared: false, sharedWithMe: false, starred: false, thumb: DEMO.docThumb(id) };
+    f = { id, _acct: E.acct, mimeType: MIME.doc, _t: 'doc', owners: [{ displayName: 'You', me: true }], lastModifyingUser: { displayName: 'You', me: true }, createdTime: now, parents: [S.view === 'folder' ? S.trail.at(-1).id : 'root'], shared: false, sharedWithMe: false, starred: false, thumb: DEMO.docThumb(id) };
     DEMO.files.unshift(f);
   }
   f.name = asCopy && E.file ? title + ' (copy)' : title;
@@ -861,11 +1025,11 @@ async function saveDoc(asCopy) {
     if (v === 2) return saveDoc(true);
     E.confirmed = true;
   }
-  if (!(await ensureWrite())) return;
+  if (!(await ensureWrite(E.acct))) return;
   E.busy = true; setState('Saving…', 'busy');
   try {
     if (existing) {
-      const cur = await api(`files/${encodeURIComponent(E.file.id)}`, { fields: 'modifiedTime', supportsAllDrives: true });
+      const cur = await api(`files/${encodeURIComponent(E.file.id)}`, { fields: 'modifiedTime', supportsAllDrives: true }, E.acct);
       if (E.loadedMod && cur.modifiedTime > E.loadedMod) {
         E.busy = false; setState('Unsaved changes', 'dirty');
         const v = await ask({ title: 'This document changed in Google Docs', body: `It was edited ${ago(cur.modifiedTime)}, after you opened it here. Replacing it would erase those changes.`, actions: [{ label: 'Cancel', value: 0 }, { label: 'Replace anyway', value: 1, danger: true }, { label: 'Save as a copy', value: 2, primary: true }] });
@@ -875,8 +1039,8 @@ async function saveDoc(asCopy) {
       }
     }
     const meta = existing ? { name: title } : { name: asCopy && E.file ? title + ' (copy)' : title, mimeType: MIME.doc, ...newParents(asCopy) };
-    const f = await upload(existing ? 'PATCH' : 'POST', existing ? E.file.id : null, meta, wrapDoc(title, html));
-    S.cache.set(f.id, f);
+    const f = await upload(existing ? 'PATCH' : 'POST', existing ? E.file.id : null, meta, wrapDoc(title, html), E.acct);
+    f._acct = E.acct; S.cache.set(f.id, f);
     Object.assign(E, { file: f, loadedMod: f.modifiedTime, dirty: false, changed: true, confirmed: true });
     $('#edTitle').value = f.name; $('#edCopy').hidden = false;
     setState('Saved to Google Docs · ' + clock(), 'ok');
@@ -972,6 +1136,7 @@ const MD = { '#': ['formatBlock', 'h1'], '##': ['formatBlock', 'h2'], '###': ['f
   $('#edBar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
   $('#edBlock').addEventListener('change', e => exec('formatBlock', e.target.value));
   $('#edTitle').addEventListener('input', markDirty);
+  $('#edAcct').addEventListener('change', e => { E.acct = e.target.value; S.newAcct = E.acct; });
   $('#edTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#edPage').focus(); } });
   $('#edLinkIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } });
   document.addEventListener('selectionchange', () => { if (E.open) updateBar(); });
@@ -980,22 +1145,107 @@ const MD = { '#': ['formatBlock', 'h1'], '##': ['formatBlock', 'h2'], '###': ['f
 
 /* ---------- misc ---------- */
 let toastT = 0;
-function toast(m) { const t = $('#toast'); t.textContent = m; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 4200); }
-const isTyping = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
-function toggleSortMenu(force) {
-  const m = $('#sortMenu'), open = force ?? m.hidden;
-  m.hidden = !open; $('#sortBtn').setAttribute('aria-expanded', open);
-  if (open) m.innerHTML = Object.entries(SORTS).map(([k, v]) => `<button role="menuitemradio" aria-checked="${k === S.sort}" data-sort="${k}">${v[0]}${k === S.sort ? ui('check') : ''}</button>`).join('');
+function toast(m, action) {
+  const t = $('#toast');
+  t.textContent = m; t.classList.toggle('act', !!action);
+  if (action) {
+    const el = document.createElement(action.href ? 'a' : 'button');
+    el.textContent = action.label;
+    if (action.href) { el.href = action.href; el.target = '_blank'; el.rel = 'noopener'; }
+    el.addEventListener('click', () => { t.classList.remove('show'); action.onClick?.(); });
+    t.append(el);
+  }
+  t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), action ? 8000 : 4200);
 }
+function showKeys() {
+  const k = (a, b) => `<tr><td>${a.split(' ').map(x => `<kbd>${esc(x)}</kbd>`).join(' ')}</td><td>${b}</td></tr>`;
+  const mod = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+  ask({ title: 'Keyboard shortcuts', html: `<table class="keys">${[
+    [`${mod} K`, 'Search files or jump anywhere'], ['/', 'Search'], ['N', 'New…'], ['Space', 'Preview the focused file'], ['← →', 'Previous or next file in a preview'],
+    ['I', 'Show or hide file details'], ['?', 'This list'], [`${mod} S`, 'Save in the editors'], [`${mod} K`, 'Add a link in the document editor'], ['Esc', 'Close whatever is open'],
+  ].map(x => k(...x)).join('')}</table>`, actions: [{ label: 'Done', value: true, primary: true }] });
+}
+const isTyping = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable);
+function renderSortMenu() {
+  $('#sortMenu').innerHTML = Object.entries(SORTS).map(([k, v]) => `<button role="menuitemradio" aria-checked="${k === S.sort}" data-sort="${k}">${v[0]}${k === S.sort ? ui('check') : ''}</button>`).join('');
+}
+const EXPORTS = {
+  doc: [['PDF', 'application/pdf', 'pdf'], ['Word', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'], ['Plain text', 'text/plain', 'txt']],
+  sheet: [['Excel', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'], ['PDF', 'application/pdf', 'pdf'], ['CSV, first tab', 'text/csv', 'csv']],
+  slide: [['PowerPoint', 'application/vnd.openxmlformats-officedocument.presentationml.presentation', 'pptx'], ['PDF', 'application/pdf', 'pdf']],
+  image: [['PNG', 'image/png', 'png'], ['PDF', 'application/pdf', 'pdf']],
+};
+function saveBlob(blob, name) {
+  const a = document.createElement('a'), u = URL.createObjectURL(blob);
+  a.href = u; a.download = name; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 4000);
+}
+function refreshFile(f) {
+  S.cache.set(f.id, f);
+  const i = S.files.findIndex(x => x.id === f.id); if (i >= 0) S.files[i] = f;
+  if (!$('#pv').hidden && P.f?.id === f.id) { $('#pvName').textContent = f.name; $('#pvInfo').innerHTML = infoHtml(f, kindOf(f.mimeType)); }
+  renderContent();
+}
+async function patchFile(f, body) {
+  if (!S.live) { Object.assign(f, body, { modifiedTime: new Date().toISOString() }); return f; }
+  if (!(await ensureWrite(f._acct))) return null;
+  const r = await apiJson('PATCH', `files/${encodeURIComponent(f.id)}`, { supportsAllDrives: true, fields: FILE_FIELDS }, body, f._acct);
+  r._acct = f._acct; return r;
+}
+const FILE_ACTS = {
+  async star() { const f = P.f; try { const r = await patchFile(f, { starred: !f.starred }); if (r) { refreshFile(r); toast(r.starred ? 'Starred.' : 'Removed from Starred.'); } } catch (e) { toast('Couldn’t update: ' + e.message); } },
+  async rename() {
+    const f = P.f;
+    const name = await ask({ title: 'Rename', input: { value: f.name, label: 'New name' }, actions: [{ label: 'Cancel', value: false }, { label: 'Rename', value: true, primary: true }] });
+    if (!name || name === f.name) return;
+    try { const r = await patchFile(f, { name }); if (r) { refreshFile(r); toast('Renamed.'); } } catch (e) { toast('Couldn’t rename: ' + e.message); }
+  },
+  async download() {
+    const f = P.f, k = kindOf(f.mimeType);
+    if (!S.live) return toast('Sample files can’t be downloaded. Connect Google Workspace to download your own.');
+    let fmt = null;
+    if (f.mimeType.startsWith(G)) {
+      const opts = EXPORTS[k]; if (!opts) return toast('Google doesn’t allow downloading this type of file.');
+      fmt = await ask({ title: `Download “${f.name}”`, body: 'Choose a format.', actions: [{ label: 'Cancel', value: false }, ...opts.map((o, i) => ({ label: o[0], value: o, primary: i === 0 }))] });
+      if (!fmt) return;
+    }
+    toast('Preparing download…');
+    try {
+      const blob = fmt ? await req(apiUrl(`files/${encodeURIComponent(f.id)}/export`, { mimeType: fmt[1] }), {}, 'blob', f._acct)
+        : await req(apiUrl(`files/${encodeURIComponent(f.id)}`, { alt: 'media', supportsAllDrives: true }), {}, 'blob', f._acct);
+      saveBlob(blob, fmt ? `${f.name}.${fmt[2]}` : f.name);
+      toast('Downloaded.');
+    } catch (e) { toast('Couldn’t download: ' + e.message); }
+  },
+  async trash() {
+    const f = P.f;
+    try {
+      const r = await patchFile(f, { trashed: true }); if (!r) return;
+      if (!S.live) { const i = DEMO.files.indexOf(f); if (i >= 0) DEMO.files.splice(i, 1); }
+      S.files = S.files.filter(x => x.id !== f.id); S.cache.delete(f.id); S.tdata = null;
+      closePreview(); renderContent();
+      toast(`Moved “${f.name}” to trash.`, { label: 'Undo', onClick: async () => {
+        try {
+          if (S.live) await apiJson('PATCH', `files/${encodeURIComponent(f.id)}`, { supportsAllDrives: true }, { trashed: false }, f._acct);
+          else { f.trashed = false; DEMO.files.unshift(f); }
+          S.tdata = null; load(true); toast('Restored.');
+        } catch (e) { toast('Couldn’t restore: ' + e.message); }
+      } });
+    } catch (e) { toast('Couldn’t move to trash: ' + e.message); }
+  },
+};
 const ACT = {
-  connect: connect, palette: openPal, retry: () => load(true),
-  signout() { try { google.accounts.oauth2.revoke(S.token, () => {}); } catch {} disconnect('Signed out. Your files are no longer shown.'); },
+  palette: openPal, retry: () => load(true),
+  connect: () => connect(), star: FILE_ACTS.star, rename: FILE_ACTS.rename, download: FILE_ACTS.download, trash: FILE_ACTS.trash,
+  'acct-menu'() { toggleMenu('acctMenu', renderAcctMenu); },
+  'ed-focus'() { $('#ed').classList.toggle('focus'); $('#edPage').focus(); },
+  keys: showKeys,
   dismiss() { try { sessionStorage.setItem('folio.banner', '1'); } catch {} $('#banner').innerHTML = ''; },
   drawer() { $('#app').classList.toggle('open'); },
-  sort() { toggleSortMenu(); },
+  sort() { toggleMenu('sortMenu', renderSortMenu); },
   'close-pv': closePreview, prev: () => step(-1), next: () => step(1), 'close-pal': closePal,
   'close-setup'() { $('#setup').hidden = true; },
-  new: () => openEditor(null), edit: () => openEditor(P.f), 'save-topic': saveTopic,
+  edit: () => P.f.mimeType === MIME.sheet ? openSheet(P.f) : openEditor(P.f), 'save-topic': saveTopic,
   'ed-close': () => closeEditor(), 'ed-save': () => saveDoc(false), 'ed-copy': () => saveDoc(true),
   'link-apply': applyLink, 'link-remove': removeLink,
   'dlg-cancel': () => dlgRes?.(undefined),
@@ -1003,13 +1253,23 @@ const ACT = {
   open(e) { if (!S.live) { e.preventDefault(); toast('This is a sample file. Connect Google Workspace to open your own files.'); } },
   async copy() {
     if (!S.live || !P.f?.webViewLink) return toast('Sample files don’t have links. Connect Google Workspace to copy real ones.');
-    try { await navigator.clipboard.writeText(P.f.webViewLink); toast('Link copied.'); } catch { toast('Couldn’t copy. Your browser blocked clipboard access.'); }
+    try { await navigator.clipboard.writeText(withAuthuser(P.f.webViewLink, P.f._acct)); toast('Link copied.'); } catch { toast('Couldn’t copy. Your browser blocked clipboard access.'); }
   },
 };
 
 /* ---------- events ---------- */
+const CLICK = []; // [selector, handler] pairs added by other modules
+const KEYS = [];  // keydown handlers added by other modules; return true to stop
 document.addEventListener('click', e => {
-  if (!e.target.closest('#sortWrap')) toggleSortMenu(false);
+  if (!e.target.closest('.menu-wrap')) closeMenus();
+  const acct = e.target.closest('[data-acct],[data-signout],[data-reconnect]');
+  if (acct) {
+    const d = acct.dataset;
+    if (d.acct) return setAcct(d.acct);
+    if (d.signout) return signOut(d.signout);
+    if (d.reconnect) { closeMenus(); return reconnect(d.reconnect); }
+  }
+  for (const [sel, fn] of CLICK) { const t = e.target.closest(sel); if (t) return fn(t, e); }
   const t = e.target.closest('[data-dlg],[data-cmd],[data-topic],[data-go],[data-trail],[data-act],[data-id],[data-scroll],[data-layout],[data-sort],[data-pi]');
   if (!t) return;
   const d = t.dataset;
@@ -1022,7 +1282,7 @@ document.addEventListener('click', e => {
   else if (d.id) { const f = S.cache.get(d.id); if (f) activate(f, t); }
   else if (d.scroll) { const r = t.closest('.sec').querySelector('.rail'); r.scrollBy({ left: +d.scroll * r.clientWidth * .8, behavior: reduced.matches ? 'auto' : 'smooth' }); }
   else if (d.layout) { if (d.layout !== S.layout) { S.layout = d.layout; store.set('layout', S.layout); S.seen.clear(); transition(() => { renderChrome(); renderContent(); }); } }
-  else if (d.sort) { toggleSortMenu(false); if (d.sort !== S.sort) { S.sort = d.sort; store.set('sort', S.sort); renderChrome(); load(true); } }
+  else if (d.sort) { closeMenus(); if (d.sort !== S.sort) { S.sort = d.sort; store.set('sort', S.sort); renderChrome(); load(true); } }
   else if (d.pi != null) runPal(+d.pi);
 });
 $('#view').addEventListener('keydown', e => {
@@ -1039,8 +1299,14 @@ $('#palIn').addEventListener('keydown', e => {
   else if (e.key === 'Enter') { e.preventDefault(); runPal(palSel); }
 });
 document.addEventListener('keydown', e => {
-  if (!$('#dlg').hidden) { if (e.key === 'Escape') { e.preventDefault(); dlgRes?.(undefined); } return; }
+  if (!$('#dlg').hidden) {
+    if (e.key === 'Escape') { e.preventDefault(); dlgRes?.(undefined); }
+    else if (e.key === 'Enter' && e.target.id === 'dlgIn') { e.preventDefault(); dlgRes?.(true); }
+    return;
+  }
+  for (const h of KEYS) if (h(e)) return;
   if (E.open) {
+    if (e.key === 'Escape' && $('#ed').classList.contains('focus')) { e.preventDefault(); $('#ed').classList.remove('focus'); return; }
     const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
     if (mod && key === 's') { e.preventDefault(); saveDoc(false); }
     else if (mod && key === 'k') { e.preventDefault(); showLink(); }
@@ -1052,7 +1318,7 @@ document.addEventListener('keydown', e => {
     if (!$('#pal').hidden) return closePal();
     if (!$('#setup').hidden) return ACT['close-setup']();
     if (!$('#pv').hidden) return closePreview();
-    toggleSortMenu(false); $('#app').classList.remove('open'); return;
+    closeMenus(); $('#app').classList.remove('open'); return;
   }
   if (!$('#pv').hidden) {
     if (e.key === 'ArrowRight') step(1);
@@ -1060,7 +1326,9 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'i' && !isTyping(e.target)) ACT.info();
     return;
   }
-  if (e.key === '/' && !isTyping(e.target) && $('#pal').hidden && $('#setup').hidden) { e.preventDefault(); openPal(); }
+  if (isTyping(e.target) || !$('#pal').hidden || !$('#setup').hidden || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === '/') { e.preventDefault(); openPal(); }
+  else if (e.key === '?') { e.preventDefault(); showKeys(); }
 });
 $('#cidForm').addEventListener('submit', e => {
   e.preventDefault();
@@ -1072,18 +1340,10 @@ $('#main').addEventListener('scroll', () => $('#top').classList.toggle('stuck', 
 document.addEventListener('load', e => { const t = e.target; if (t.tagName === 'IMG' && t.parentElement?.classList.contains('thumb')) { t.classList.add('in'); loadedImgs.add(t.getAttribute('src')); } }, true);
 document.addEventListener('error', e => {
   const t = e.target; if (t.tagName !== 'IMG') return;
-  if (t.parentElement?.matches('.thumb,.sc')) t.remove();
+  if (t.parentElement?.matches('.thumb,.sc,.att-th')) t.remove();
   else if (t.classList.contains('av')) { const n = t.dataset.n || '?', s = document.createElement('span'); s.className = t.className; s.style.setProperty('--h', hue(n)); s.textContent = initials(n); t.replaceWith(s); }
 }, true);
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIEWS[h] && h !== S.view) go(h); });
+$('#dlgIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); dlgRes?.(true); } });
 addEventListener('resize', syncNav);
 if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#kbd').textContent = 'Ctrl K';
-
-/* ---------- start ---------- */
-renderNav();
-{ const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'home'; }
-let saved = null; try { saved = JSON.parse(sessionStorage.getItem('folio.tok')); } catch {}
-if (saved?.t && saved.exp > Date.now() && clientId()) { S.token = saved.t; S.scopes = String(saved.s || SCOPE).split(' '); enterLive(false); }
-else { seedCache(); renderChrome(); load(true); }
-requestAnimationFrame(() => requestAnimationFrame(() => $('#nav').classList.add('ready')));
-}

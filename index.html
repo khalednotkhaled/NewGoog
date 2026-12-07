@@ -17,6 +17,7 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="12.5" height="15.5" rx="3" fill="currentColor" opacity=".32"/><rect x="8.5" y="3" width="12.5" height="15.5" rx="3" fill="currentColor"/></svg>
       <span>Folio</span>
     </div>
+    <div class="menu-wrap acct-wrap"><button class="acct-btn" id="acctBtn" data-act="acct-menu" aria-haspopup="menu" aria-expanded="false" aria-label="Switch account"></button><div class="menu acct-menu" id="acctMenu" role="menu" hidden></div></div>
     <nav class="nav" id="nav"></nav>
     <div class="side-foot" id="foot"></div>
   </aside>
@@ -26,7 +27,7 @@
     <header class="top" id="top">
       <button class="icb mbtn" data-act="drawer" aria-label="Open menu"><svg class="u" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
       <div class="crumbs" id="crumbs"></div>
-      <button class="btn primary newb" data-act="new" aria-label="New document"><svg class="u" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New document</span></button>
+      <div class="menu-wrap new-wrap"><button class="btn primary newb" data-act="new" aria-haspopup="menu" aria-expanded="false" aria-label="New"><svg class="u" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg><span>New</span></button><div class="menu new-menu" id="newMenu" role="menu" hidden></div></div>
       <button class="search" data-act="palette" aria-label="Search files">
         <svg class="u" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
         <span>Search files, or jump to…</span><kbd id="kbd">⌘K</kbd>
@@ -110,6 +111,8 @@
       <svg class="ti t-doc" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><rect x="4" y="2.5" width="16" height="19" rx="3" fill="currentColor"/><path d="M8 8.5h8M8 12h8M8 15.5h5" stroke="#fff" stroke-width="1.7" stroke-linecap="round"/></svg>
       <input class="ed-title" id="edTitle" aria-label="Document title" spellcheck="false" autocomplete="off">
       <span class="ed-state" id="edState"></span>
+      <select class="ed-acct" id="edAcct" aria-label="Save to account" hidden></select>
+      <button class="icb" data-act="ed-focus" title="Focus mode" aria-label="Focus mode"><svg class="u" viewBox="0 0 24 24"><path d="M4 9V5h4M20 9V5h-4M4 15v4h4M20 15v4h-4"/></svg></button>
       <button class="btn" data-act="ed-copy" id="edCopy">Save as copy</button>
       <button class="btn primary" data-act="ed-save"><span class="lg">Save to Drive</span><span class="sm">Save</span></button>
     </header>
@@ -127,7 +130,7 @@
 <div class="dlg" id="dlg" hidden>
   <div class="dlg-scrim" data-act="dlg-cancel"></div>
   <div class="dlg-box" role="alertdialog" aria-modal="true" aria-labelledby="dlgT" aria-describedby="dlgB">
-    <h3 id="dlgT"></h3><p id="dlgB"></p><div class="dlg-acts" id="dlgA"></div>
+    <h3 id="dlgT"></h3><div class="dlg-b" id="dlgB"></div><input class="dlg-in" id="dlgIn" hidden spellcheck="false" autocomplete="off"><div class="dlg-acts" id="dlgA"></div>
   </div>
 </div>
 
@@ -136,5 +139,8 @@
 <script src="config.js"></script>
 <script src="demo.js"></script>
 <script src="app.js"></script>
+<script src="classroom.js"></script>
+<script src="create.js"></script>
+<script src="boot.js"></script>
 </body>
 </html>
