@@ -2,7 +2,9 @@
 'use strict';
 const CFG = window.FOLIO_CONFIG || {}, DEMO = window.FOLIO_DEMO;
 const SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
-const FIELDS = 'nextPageToken,files(id,name,mimeType,modifiedTime,viewedByMeTime,createdTime,size,starred,shared,thumbnailLink,webViewLink,webContentLink,owners(displayName,photoLink,emailAddress,me),lastModifyingUser(displayName,me),parents)';
+const FILE_FIELDS = 'id,name,mimeType,modifiedTime,viewedByMeTime,createdTime,size,starred,shared,thumbnailLink,webViewLink,webContentLink,owners(displayName,photoLink,emailAddress,me),lastModifyingUser(displayName,me),parents';
+const FIELDS = `nextPageToken,files(${FILE_FIELDS})`;
+const WRITE = 'https://www.googleapis.com/auth/drive';
 
 /* ---------- helpers ---------- */
 const $ = (s, r = document) => r.querySelector(s), $$ = (s, r = document) => [...r.querySelectorAll(s)];
@@ -47,6 +49,8 @@ const UI = {
   info: '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/>',
   out: '<path d="M14 4h4.5A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5H14M10 8l-4 4 4 4M6 12h10"/>',
   refresh: '<path d="M20 11a8 8 0 1 0-2.3 5.7M20 5v6h-6"/>',
+  spark: '<path d="M11 3.5l1.9 5.1 5.1 1.9-5.1 1.9L11 17.5l-1.9-5.1L4 10.5l5.1-1.9z"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>', pencil: '<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4"/>',
 };
 const ui = (n, c = '') => `<svg class="u ${c}" viewBox="0 0 24 24" aria-hidden="true">${UI[n]}</svg>`;
 const PAGE = 'M7 2.5h7.5L20 8v10.5a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3z';
@@ -93,6 +97,7 @@ const KQ = {
   pdf: "mimeType='application/pdf'", image: `(mimeType contains 'image/' or mimeType='${G}drawing')`, video: "mimeType contains 'video/'", folder: `mimeType='${MIME.folder}'`,
 };
 const SUBS = { doc: 'Every Google Doc in your Drive.', sheet: 'Every Google Sheet in your Drive.', slide: 'Every Google Slides deck in your Drive.', form: 'Your Google Forms.', pdf: 'PDFs stored in Drive.', image: 'Photos, screenshots and drawings.', video: 'Recordings and video files.', folder: 'Your folders. Open one to browse inside it.' };
+VIEWS.topics = { label: 'Topics', ico: 'spark', sub: 'Folio groups your files into topics using their names and folders. Nothing moves in Drive unless you save a topic as a folder.' };
 for (const [id, k] of Object.entries(LIB)) VIEWS[id] = { label: KIND[k][1], kind: k, q: `${KQ[k]} and ${NOT_TRASH}`, t: f => kindOf(f.mimeType) === k, sub: SUBS[k] };
 const viewFor = k => Object.keys(LIB).find(id => LIB[id] === k);
 const SORTS = { modified: ['Last modified', 'modifiedTime desc', 'modifiedTime'], opened: ['Last opened by me', 'viewedByMeTime desc', 'viewedByMeTime'], name: ['Name', 'name_natural', null] };
@@ -103,23 +108,30 @@ const S = {
   view: 'home', trail: [], query: '',
   sort: SORTS[store.get('sort')] ? store.get('sort') : 'modified', layout: store.get('layout', 'grid') === 'list' ? 'list' : 'grid',
   files: [], next: null, busy: false, err: null, req: 0, seen: new Set(), cache: new Map(),
+  topic: null, topics: [], tdata: null, scopes: [],
 };
 const loadedImgs = new Set();
 let ci = 0;
 const clientId = () => String(CFG.clientId || store.get('cid', '') || '').trim();
-const seedCache = () => { S.cache.clear(); if (!S.live) DEMO.files.forEach(f => S.cache.set(f.id, f)); };
+const seedCache = () => { S.cache.clear(); S.tdata = null; if (!S.live) DEMO.files.forEach(f => S.cache.set(f.id, f)); };
 
 /* ---------- data ---------- */
-async function api(path, params) {
-  const u = new URL('https://www.googleapis.com/drive/v3/' + path);
-  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+async function req(url, opts = {}, as = 'json') {
   let r;
-  try { r = await fetch(u, { headers: { Authorization: 'Bearer ' + S.token } }); }
+  try { r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + S.token } }); }
   catch { throw new Error('Couldn’t reach Google Drive. Check your connection and try again.'); }
   if (r.status === 401) { disconnect('Your Google session expired. Connect again to continue.'); throw new Error('Session expired'); }
   if (!r.ok) { let m = 'Google Drive returned ' + r.status; try { m = (await r.json()).error.message || m; } catch {} throw new Error(m); }
-  return r.json();
+  return as === 'text' ? r.text() : r.json();
 }
+function apiUrl(path, params = {}) {
+  const u = new URL('https://www.googleapis.com/drive/v3/' + path);
+  for (const [k, v] of Object.entries(params)) u.searchParams.set(k, v);
+  return u;
+}
+const api = (path, params) => req(apiUrl(path, params));
+const apiText = (path, params) => req(apiUrl(path, params), {}, 'text');
+const apiJson = (method, path, params, body) => req(apiUrl(path, params), { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 function queryFor() {
   if (S.view === 'search') { const x = qesc(S.query); return { q: `${NOT_TRASH} and (name contains '${x}' or fullText contains '${x}')`, ob: null }; }
   if (S.view === 'folder') return { q: `'${qesc(S.trail.at(-1).id)}' in parents and ${NOT_TRASH}`, ob: 'folder,' + SORTS[S.sort][1] };
@@ -156,7 +168,7 @@ async function load(reset) {
   if (reset) renderContent();
   else $('#view').insertAdjacentHTML('beforeend', '<div class="more" id="more"><span class="spin"></span></div>');
   try {
-    const r = S.live ? await liveList(S.next) : await demoList();
+    const r = S.view === 'topics' || S.view === 'topic' ? await topicList() : S.live ? await liveList(S.next) : await demoList();
     if (my !== S.req) return;
     S.files.push(...r.files);
     r.files.forEach(f => S.cache.set(f.id, f));
@@ -170,12 +182,12 @@ async function load(reset) {
 
 /* ---------- chrome ---------- */
 function renderNav() {
-  const items = ['home', 'starred', 'shared', '|Library', ...Object.keys(LIB)];
+  const items = ['home', 'starred', 'shared', 'topics', '|Library', ...Object.keys(LIB)];
   $('#nav').innerHTML = '<i class="pill"></i>' + items.map(id => id[0] === '|' ? `<div class="lbl">${id.slice(1)}</div>`
     : `<a href="#${id}" data-go="${id}">${VIEWS[id].kind ? icon(VIEWS[id].kind, 18) : ui(VIEWS[id].ico)}<span>${esc(VIEWS[id].label)}</span></a>`).join('');
 }
 function syncNav() {
-  const id = S.view === 'folder' ? 'folders' : S.view, pill = $('#nav .pill');
+  const id = S.view === 'folder' ? 'folders' : S.view === 'topic' ? 'topics' : S.view, pill = $('#nav .pill');
   let on = null;
   for (const a of $$('#nav a')) { const m = a.dataset.go === id; a.classList.toggle('on', m); m ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'); if (m) on = a; }
   if (on) { pill.style.opacity = 1; pill.style.transform = `translateY(${on.offsetTop}px)`; pill.style.height = on.offsetHeight + 'px'; }
@@ -187,6 +199,7 @@ function renderCrumbs() {
   let h;
   if (S.view === 'folder') h = `<button data-go="folders">Folders</button>` + S.trail.map((t, i) => sep + (i === S.trail.length - 1 ? `<b>${esc(t.name)}</b>` : `<button data-trail="${i}">${esc(t.name)}</button>`)).join('');
   else if (S.view === 'search') h = `${root}<b>Search</b>`;
+  else if (S.view === 'topic') h = `<button data-go="topics">Topics</button>${sep}<b>${esc(S.topic?.name || '')}</b>`;
   else h = `${root}<b>${esc(VIEWS[S.view].label)}</b>`;
   $('#crumbs').innerHTML = h;
 }
@@ -205,7 +218,7 @@ function renderAccount() {
 function renderChrome() {
   syncNav(); renderCrumbs(); renderAccount();
   $('#sortLab').textContent = SORTS[S.sort][0];
-  $('#sortWrap').hidden = S.view === 'search';
+  $('#sortWrap').hidden = S.view === 'search' || S.view === 'topics';
   const seg = $('#seg'); seg.dataset.v = S.layout;
   $$('button', seg).forEach(b => b.setAttribute('aria-pressed', b.dataset.layout === S.layout));
   let dismissed = false; try { dismissed = sessionStorage.getItem('folio.banner') === '1'; } catch {}
@@ -272,15 +285,21 @@ function homeBody() {
     + filesBody(S.files);
 }
 function viewHead() {
-  let t, p;
+  let t, p, acts = '';
   if (S.view === 'search') { t = `Results for “${esc(S.query)}”`; p = S.live ? 'Matching file names and contents across your Drive.' : 'Matching file names in the sample workspace.'; }
   else if (S.view === 'folder') { t = esc(S.trail.at(-1).name); p = S.trail.length > 1 ? 'In ' + S.trail.slice(0, -1).map(x => esc(x.name)).join(' / ') : 'Folder'; }
+  else if (S.view === 'topic') {
+    const tp = S.topics.find(x => x.id === S.topic?.id);
+    t = esc(S.topic?.name || 'Topic');
+    p = tp ? `${tp.files.length} file${tp.files.length === 1 ? '' : 's'}${tp.kw.length ? ' · matched on ' + esc(tp.kw.join(', ')) : ''}` : 'Topic';
+    if (tp) acts = `<button class="btn" data-act="save-topic">${icon('folder', 18)}<span>Save to Drive as folder</span></button>`;
+  }
   else { t = esc(VIEWS[S.view].label); p = VIEWS[S.view].sub; }
-  return `<div class="vh"><h1>${t}</h1><p>${p}</p></div>`;
+  return `<div class="vh"><div><h1>${t}</h1><p>${p}</p></div>${acts}</div>`;
 }
 function emptyState() {
   const k = VIEWS[S.view]?.kind || (S.view === 'folder' ? 'folder' : 'file');
-  const m = { starred: ['Nothing starred yet', 'Star files in Google Drive and they’ll gather here.'], search: ['No results', 'Try a shorter search, or a word that appears inside the document.'], folder: ['This folder is empty', 'Files added to it in Drive will show up here.'], shared: ['Nothing shared with you yet', 'When someone shares a file with you, it appears here.'] }[S.view]
+  const m = { topics: ['No topics yet', 'Once you have a few files in Drive, Folio will group them here.'], topic: ['Nothing in this topic', 'Its files may have been renamed or removed. Go back to Topics to refresh.'], starred: ['Nothing starred yet', 'Star files in Google Drive and they’ll gather here.'], search: ['No results', 'Try a shorter search, or a word that appears inside the document.'], folder: ['This folder is empty', 'Files added to it in Drive will show up here.'], shared: ['Nothing shared with you yet', 'When someone shares a file with you, it appears here.'] }[S.view]
     || [`No ${KIND[k][1].toLowerCase()} yet`, 'Files you create or upload in Google Drive will appear here.'];
   return `<div class="state"><div class="art">${icon(k, 30)}</div><h3>${m[0]}</h3><p>${m[1]}</p></div>`;
 }
@@ -288,12 +307,13 @@ function renderContent() {
   ci = 0;
   let body;
   if (S.err) body = `<div class="state"><div class="art">${ui('info')}</div><h3>Couldn’t load your files</h3><p>${esc(S.err)}</p><button class="btn" data-act="retry">${ui('refresh')}Try again</button></div>`;
-  else if (!S.files.length && S.busy) body = `<div class="sec"><div class="grid">${Array.from({ length: 12 }, () => '<div class="card sk"><div class="thumb"></div><div class="bar"></div><div class="bar"></div></div>').join('')}</div></div>`;
-  else if (!S.files.length) body = emptyState();
-  else body = S.view === 'home' ? homeBody() : filesBody(S.files);
+  else if (S.view === 'topics' ? !S.topics.length && S.busy : !S.files.length && S.busy) body = `<div class="sec"><div class="grid">${Array.from({ length: 12 }, () => '<div class="card sk"><div class="thumb"></div><div class="bar"></div><div class="bar"></div></div>').join('')}</div></div>`;
+  else if (S.view === 'topics' ? !S.topics.length : !S.files.length) body = emptyState();
+  else body = S.view === 'home' ? homeBody() : S.view === 'topics' ? topicsBody() : filesBody(S.files);
   $('#view').innerHTML = viewHead() + body + '<div id="sentinel"></div>';
   $$('#view [data-key]').forEach(el => S.seen.add(el.dataset.key));
   if (S.view === 'home' && S.files.length) S.seen.add('tiles');
+  if (S.view === 'topics' && S.topics.length) S.seen.add('topics');
   io.disconnect();
   if (S.next) io.observe($('#sentinel'));
 }
@@ -361,6 +381,7 @@ function fillPreview(dir) {
   $('#pvPrev').disabled = P.i <= 0;
   $('#pvNext').disabled = P.i >= P.list.length - 1;
   $('#pvOpenL').textContent = 'Open in ' + appName(k);
+  $('#pvEdit').hidden = f.mimeType !== MIME.doc;
   $('#pvOpen').href = S.live && f.webViewLink ? f.webViewLink : '#';
   $('#pvInfo').innerHTML = infoHtml(f, k);
   st.classList.remove('ready');
@@ -434,6 +455,7 @@ function renderPal() {
   const navs = Object.keys(VIEWS).filter(id => !lx || VIEWS[id].label.toLowerCase().includes(lx)).slice(0, lx ? 4 : 11);
   const item = (ic, label, meta) => { return `<button class="pal-i" data-pi="${palItems.length - 1}" role="option">${ic}<span>${label}</span><small>${meta}</small></button>`; };
   palItems = []; let h = '';
+  if (!lx || 'new document'.includes(lx) || 'create'.startsWith(lx)) { palItems.push({ t: 'new' }); h += '<div class="pal-g">Create</div>' + item(ui('plus'), 'New document', 'Opens the editor'); }
   if (lx) { palItems.push({ t: 'search', q: x }); h += '<div class="pal-g">Search</div>' + item(ui('search'), `Search ${S.live ? 'Drive' : 'files'} for “${esc(x)}”`, ''); }
   if (files.length) { h += `<div class="pal-g">${lx ? 'Files' : 'Recently opened'}</div>`; for (const f of files) { palItems.push({ t: 'file', f }); h += item(icon(kindOf(f.mimeType), 18), esc(f.name), esc(ago(f.viewedByMeTime || f.modifiedTime))); } }
   if (navs.length) { h += '<div class="pal-g">Go to</div>'; for (const id of navs) { palItems.push({ t: 'go', id }); h += item(VIEWS[id].kind ? icon(VIEWS[id].kind, 18) : ui(VIEWS[id].ico), esc(VIEWS[id].label), ''); } }
@@ -447,7 +469,8 @@ function markPal() {
 function runPal(i) {
   const it = palItems[i]; if (!it) return;
   closePal();
-  if (it.t === 'search') { S.query = it.q; go('search'); }
+  if (it.t === 'new') openEditor(null);
+  else if (it.t === 'search') { S.query = it.q; go('search'); }
   else if (it.t === 'go') go(it.id);
   else activate(it.f, document.querySelector(`.card[data-id="${CSS.escape(it.f.id)}"]`));
 }
@@ -485,26 +508,41 @@ function openSetup() {
   $('#setup').hidden = false;
   $('#cid').focus();
 }
-async function connect() {
+let pendingWrite = null;
+async function getTokenClient() {
   const id = clientId();
-  if (!id) return openSetup();
+  if (!id) { openSetup(); return null; }
   try { await loadGIS(); }
-  catch { toast('Google sign-in can’t load on this page. Run Folio from your own computer to connect (see README).'); return; }
+  catch { toast('Google sign-in can’t load on this page. Run Folio from your own computer to connect (see README).'); return null; }
   if (!tokenClient || tokenClientId !== id) {
     tokenClient = google.accounts.oauth2.initTokenClient({
       client_id: id, scope: SCOPE, callback: onToken,
-      error_callback: e => toast(e?.type === 'popup_closed' ? 'Sign-in window closed before finishing.' : e?.type === 'popup_failed_to_open' ? 'Your browser blocked the sign-in window. Allow pop-ups and try again.' : 'Sign-in didn’t complete.'),
+      error_callback: e => {
+        if (pendingWrite) { pendingWrite(false); pendingWrite = null; }
+        toast(e?.type === 'popup_closed' ? 'The Google window closed before finishing.' : e?.type === 'popup_failed_to_open' ? 'Your browser blocked the Google window. Allow pop-ups and try again.' : 'Google sign-in didn’t complete.');
+      },
     });
     tokenClientId = id;
   }
-  tokenClient.requestAccessToken();
+  return tokenClient;
 }
+async function connect() { const tc = await getTokenClient(); if (tc) tc.requestAccessToken(); }
 function onToken(r) {
-  if (r.error) { toast('Google declined the request: ' + r.error); return; }
-  if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) { toast('Folio needs read access to Drive to show your files.'); return; }
-  S.token = r.access_token;
-  try { sessionStorage.setItem('folio.tok', JSON.stringify({ t: r.access_token, exp: Date.now() + (r.expires_in - 60) * 1000 })); } catch {}
+  const pw = pendingWrite; pendingWrite = null;
+  if (r.error) { pw?.(false); toast('Google declined the request: ' + r.error); return; }
+  const o = google.accounts.oauth2;
+  if (!o.hasGrantedAllScopes(r, SCOPE) && !o.hasGrantedAllScopes(r, WRITE)) { pw?.(false); toast('Folio needs read access to Drive to show your files.'); return; }
+  S.token = r.access_token; S.scopes = String(r.scope || '').split(' ');
+  try { sessionStorage.setItem('folio.tok', JSON.stringify({ t: r.access_token, s: r.scope, exp: Date.now() + (r.expires_in - 60) * 1000 })); } catch {}
+  if (pw) { const ok = S.scopes.includes(WRITE); if (!ok) toast('Google didn’t grant edit access, so Folio can’t save to Drive.'); pw(ok); return; }
   enterLive(true);
+}
+async function ensureWrite() {
+  if (S.scopes.includes(WRITE)) return true;
+  const ok = await ask({ title: 'Let Folio save to your Drive?', body: 'So far Folio can only read your files. To save documents and folders, Google will ask you to let Folio edit files in your Drive. Folio only changes what you choose to save.', actions: [{ label: 'Not now', value: false }, { label: 'Continue to Google', value: true, primary: true }] });
+  if (!ok) return false;
+  const tc = await getTokenClient(); if (!tc) return false;
+  return new Promise(res => { pendingWrite = res; tc.requestAccessToken({ scope: `${SCOPE} ${WRITE}`, include_granted_scopes: true }); });
 }
 async function enterLive(fresh) {
   S.live = true; seedCache();
@@ -517,10 +555,427 @@ async function enterLive(fresh) {
   } catch {}
 }
 function disconnect(msg) {
-  S.live = false; S.token = null; S.user = null; S.quota = null;
+  S.live = false; S.token = null; S.user = null; S.quota = null; S.scopes = [];
   try { sessionStorage.removeItem('folio.tok'); } catch {}
   seedCache(); go('home');
   if (msg) toast(msg);
+}
+
+/* ---------- topics ---------- */
+// Order matters: when two topics score the same, the earlier one wins.
+const TOPIC_RULES = [
+  ['legal', 'Legal & compliance', '#e0483e', 'agreement agreements contract contracts lease nda msa terms policy policies compliance soc gdpr legal addendum privacy audit license licence'],
+  ['school', 'School & study', '#2f6fe4', 'homework assignment assignments essay essays lecture lectures syllabus exam exams midterm quiz course coursework class semester thesis lab chapter worksheet study revision dissertation'],
+  ['people', 'People & hiring', '#7a5af5', 'hiring hire headcount onboarding candidate candidates recruiting recruitment offer benefits offsite rsvp team org orgchart performance'],
+  ['sales', 'Sales & customers', '#d4457d', 'sales pipeline customer customers crm deal deals account accounts kickoff prospect prospects feedback survey renewal client clients proposal'],
+  ['design', 'Design & brand', '#e39a12', 'design brand branding mockup mockups hero logo ui ux figma assets wireframe wireframes palette illustration'],
+  ['marketing', 'Marketing', '#c2571a', 'marketing campaign campaigns attribution seo copy content newsletter social ads homepage blog website press launch-plan'],
+  ['finance', 'Finance & budgets', '#16a05c', 'budget budgets finance financial revenue forecast invoice invoices expense expenses tax taxes pricing payroll cost costs billing accounting spend spending p&l pnl receipt receipts salary bank'],
+  ['product', 'Product & engineering', '#0f9fa0', 'product launch roadmap spec specs prd engineering api postmortem release feature features bug bugs architecture demo technical sprint backlog'],
+  ['meetings', 'Meetings & planning', '#5f6672', 'board all-hands allhands meeting meetings notes agenda minutes update updates plan planning okr okrs strategy standup operating retro quarterly weekly monthly'],
+  ['personal', 'Personal', '#8a6d3b', 'resume cv travel trip itinerary recipe recipes wedding family personal journal vacation birthday'],
+].map(([id, name, color, kw]) => ({ id, name, color, kw: kw.split(' ') }));
+const TOPIC_RX = { finance: /^fy\d{0,4}$/, meetings: /^q[1-4]$/ };
+const STOP = new Set('the and for with from into your this that copy final draft untitled document file files new old v1 v2 v3 v4 version page notes plan review update data report doc docs sheet slides deck presentation image photo screenshot img'.split(' '));
+const tokens = s => String(s || '').toLowerCase().replace(/\.[a-z0-9]{2,4}$/, '').split(/[^a-z0-9&]+/).filter(Boolean);
+function scoreTopic(rule, toks, raw) {
+  let n = 0; const hit = [];
+  for (const k of rule.kw) {
+    const m = k.includes('-') ? raw.includes(k) : toks.some(t => t === k || (k.length >= 5 && t.startsWith(k)));
+    if (m) { n++; hit.push(k); }
+  }
+  if (TOPIC_RX[rule.id] && toks.some(t => TOPIC_RX[rule.id].test(t))) { n++; hit.push(toks.find(t => TOPIC_RX[rule.id].test(t))); }
+  return [n, hit];
+}
+function classify(files, folderNames) {
+  const out = new Map(), rest = [];
+  const add = (id, name, color, f, hit) => {
+    if (!out.has(id)) out.set(id, { id, name, color, files: [], counts: new Map() });
+    const t = out.get(id); t.files.push(f);
+    for (const h of hit || []) t.counts.set(h, (t.counts.get(h) || 0) + 1);
+  };
+  for (const f of files) {
+    const raw = f.name.toLowerCase(), toks = tokens(f.name);
+    const ptoks = tokens((f.parents || []).map(p => folderNames.get(p) || '').join(' '));
+    let best = null, bs = 0, bh = [];
+    for (const r of TOPIC_RULES) {
+      const [a, ha] = scoreTopic(r, toks, raw), [b] = scoreTopic(r, ptoks, '');
+      const sc = a * 2 + b;
+      if (sc > bs) { bs = sc; best = r; bh = ha; }
+    }
+    if (best) add(best.id, best.name, best.color, f, bh); else rest.push(f);
+  }
+  // Words shared by several leftover files become their own topics.
+  const freq = new Map(), ft = new Map();
+  for (const f of rest) {
+    const ts = [...new Set(tokens(f.name).filter(t => t.length >= 4 && !/^\d+$/.test(t) && !STOP.has(t)))];
+    ft.set(f, ts); ts.forEach(t => freq.set(t, (freq.get(t) || 0) + 1));
+  }
+  for (const f of rest) {
+    const t = (ft.get(f) || []).filter(x => freq.get(x) >= 2).sort((a, b) => freq.get(b) - freq.get(a))[0];
+    const k = kindOf(f.mimeType);
+    if (t) add('w-' + t, t[0].toUpperCase() + t.slice(1), `hsl(${hue(t)} 45% 45%)`, f, [t]);
+    else if (k === 'image' || k === 'video') add('media', 'Photos & media', '#0f9fa0', f);
+    else add('other', 'Everything else', '#7b7f88', f);
+  }
+  return [...out.values()].map(t => ({ ...t, kw: [...t.counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(x => x[0].replace(/-/g, ' ')) }))
+    .sort((a, b) => (a.id === 'other') - (b.id === 'other') || b.files.length - a.files.length);
+}
+async function topicCorpus() {
+  if (S.tdata && S.tdata.live === S.live && Date.now() - S.tdata.at < 5 * 60e3) return S.tdata;
+  let files = [], folders = [];
+  if (!S.live) {
+    await new Promise(r => setTimeout(r, 420));
+    files = DEMO.files.filter(f => kindOf(f.mimeType) !== 'folder');
+    folders = DEMO.files.filter(f => kindOf(f.mimeType) === 'folder');
+  } else {
+    let tok = null;
+    for (let i = 0; i < 3; i++) {
+      const p = { q: `${NOT_TRASH} and mimeType!='${MIME.folder}' and mimeType!='${G}shortcut'`, pageSize: 100, orderBy: 'modifiedTime desc', fields: FIELDS, includeItemsFromAllDrives: true, supportsAllDrives: true, spaces: 'drive' };
+      if (tok) p.pageToken = tok;
+      const r = await api('files', p);
+      files.push(...(r.files || [])); tok = r.nextPageToken;
+      if (!tok) break;
+    }
+    const fr = await api('files', { q: `${KQ.folder} and ${NOT_TRASH}`, pageSize: 400, fields: 'files(id,name)', spaces: 'drive' });
+    folders = fr.files || [];
+  }
+  files.forEach(f => S.cache.set(f.id, f));
+  S.tdata = { at: Date.now(), live: S.live, count: files.length, topics: classify(files, new Map(folders.map(f => [f.id, f.name]))) };
+  return S.tdata;
+}
+async function topicList() {
+  const d = await topicCorpus();
+  S.topics = d.topics;
+  if (S.view !== 'topic') return { files: [], next: null };
+  const t = d.topics.find(x => x.id === S.topic?.id);
+  return { files: t ? sortLocal(t.files.slice()) : [], next: null };
+}
+function openTopic(id) {
+  const t = S.topics.find(x => x.id === id); if (!t) return;
+  S.topic = { id: t.id, name: t.name }; go('topic');
+}
+function topicsBody() {
+  const fresh = !S.seen.has('topics');
+  const cards = S.topics.map((t, i) => {
+    const sc = t.files.slice(0, 3).map((f, j) => {
+      const k = kindOf(f.mimeType), url = S.live ? (f.thumbnailLink ? f.thumbnailLink.replace(/=s\d+$/, '=s400') : null) : f.thumb;
+      return `<span class="sc j${j} k-${k}">${icon(k, 26)}${url ? `<img src="${esc(url)}" alt="" loading="lazy" referrerpolicy="no-referrer">` : ''}</span>`;
+    }).join('');
+    return `<article class="tcard${fresh ? ' new' : ''}" data-topic="${esc(t.id)}" tabindex="0" style="--i:${Math.min(i, 16)};--tc:${t.color}" aria-label="${esc(t.name)}, ${t.files.length} files"><div class="stack">${sc}</div><div class="tcap"><b>${esc(t.name)}</b><small>${t.files.length} file${t.files.length === 1 ? '' : 's'}${t.kw.length ? ' · ' + esc(t.kw.join(', ')) : ''}</small></div></article>`;
+  }).join('');
+  const n = S.tdata?.count || 0;
+  return `<p class="tnote">${ui('spark')}<span>${S.live ? `Sorted from your ${n} most recently edited files.` : `Sorted from the ${n} sample files.`} Open a topic to save it to Drive as a folder of shortcuts; your files stay where they are.</span></p><div class="tgrid">${cards}</div>`;
+}
+async function findOrCreateFolder(name, parent) {
+  const r = await api('files', { q: `name='${qesc(name)}' and '${qesc(parent)}' in parents and ${KQ.folder} and ${NOT_TRASH}`, fields: 'files(id)', pageSize: 1 });
+  if (r.files?.[0]) return r.files[0].id;
+  return (await apiJson('POST', 'files', { fields: 'id' }, { name, mimeType: MIME.folder, parents: [parent] })).id;
+}
+async function saveTopic() {
+  const t = S.topics.find(x => x.id === S.topic?.id); if (!t) return;
+  if (!S.live) return toast('Connect Google Workspace to save topics as Drive folders.');
+  const ok = await ask({ title: `Save “${t.name}” to Drive?`, body: `Folio will create a folder called “${t.name}” inside a “Folio topics” folder in your Drive, holding shortcuts to these ${t.files.length} files. Your original files stay exactly where they are.`, actions: [{ label: 'Cancel', value: false }, { label: 'Create folder', value: true, primary: true }] });
+  if (!ok || !(await ensureWrite())) return;
+  const btn = $('[data-act="save-topic"]'), lab = btn?.querySelector('span');
+  if (btn) btn.disabled = true;
+  try {
+    if (lab) lab.textContent = 'Creating folder…';
+    const folder = await findOrCreateFolder(t.name, await findOrCreateFolder('Folio topics', 'root'));
+    const ex = await api('files', { q: `'${qesc(folder)}' in parents and ${NOT_TRASH} and mimeType='${G}shortcut'`, pageSize: 1000, fields: 'files(shortcutDetails(targetId))' });
+    const have = new Set((ex.files || []).map(f => f.shortcutDetails?.targetId));
+    const todo = t.files.filter(f => !have.has(f.id)), total = todo.length;
+    let done = 0;
+    const worker = async () => {
+      while (todo.length) {
+        const f = todo.shift();
+        await apiJson('POST', 'files', { supportsAllDrives: true, fields: 'id' }, { name: f.name, mimeType: G + 'shortcut', parents: [folder], shortcutDetails: { targetId: f.id } });
+        done++; if (lab) lab.textContent = `Adding shortcuts… ${done} of ${total}`;
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
+    if (lab) lab.textContent = 'Saved to Drive';
+    toast(done ? `Saved “${t.name}” to Drive › Folio topics with ${done} shortcut${done === 1 ? '' : 's'}.` : `“${t.name}” in Drive is already up to date.`);
+  } catch (e) {
+    if (btn) btn.disabled = false;
+    if (lab) lab.textContent = 'Save to Drive as folder';
+    toast('Couldn’t save to Drive: ' + e.message);
+  }
+}
+
+/* ---------- dialog ---------- */
+let dlgRes = null;
+function ask({ title, body, actions }) {
+  dlgRes?.(undefined);
+  ask.actions = actions;
+  $('#dlgT').textContent = title; $('#dlgB').textContent = body;
+  $('#dlgA').innerHTML = actions.map((a, i) => `<button class="btn${a.primary ? ' primary' : ''}${a.danger ? ' danger' : ''}" data-dlg="${i}">${esc(a.label)}</button>`).join('');
+  const back = document.activeElement;
+  $('#dlg').hidden = false;
+  ($$('#dlgA button').find((b, i) => actions[i].primary) || $('#dlgA button:last-child')).focus();
+  return new Promise(res => { dlgRes = v => { dlgRes = null; $('#dlg').hidden = true; back?.focus?.({ preventScroll: true }); res(v); }; });
+}
+
+/* ---------- editor ---------- */
+const E = { open: false, file: null, dirty: false, loadedMod: null, confirmed: false, changed: false, busy: false, range: null };
+const BLOCK_TAGS = 'p,h1,h2,h3,h4,h5,h6,ul,ol,li,table,div,blockquote,pre';
+const MAP = { P: 'p', H1: 'h1', H2: 'h2', H3: 'h3', H4: 'h3', H5: 'h3', H6: 'h3', UL: 'ul', OL: 'ol', LI: 'li', BLOCKQUOTE: 'blockquote', PRE: 'pre', BR: 'br', A: 'a', B: 'b', STRONG: 'b', I: 'i', EM: 'i', U: 'u', S: 's', STRIKE: 's', DEL: 's', TABLE: 'table', TBODY: 'tbody', THEAD: 'thead', TR: 'tr', TD: 'td', TH: 'th', HR: 'hr', IMG: 'img', CODE: 'code', SUB: 'sub', SUP: 'sup' };
+function unwrapGoogle(h) { try { const u = new URL(h); if (u.hostname === 'www.google.com' && u.pathname === '/url') return u.searchParams.get('q') || h; } catch {} return h; }
+// Turns any HTML (a Google Docs export, a paste, our own editor) into a small, safe set of tags.
+function cleanHtml(html) {
+  const doc = new DOMParser().parseFromString(html, 'text/html'), cls = {};
+  for (const st of doc.querySelectorAll('style')) for (const m of st.textContent.matchAll(/\.([\w-]+)\s*\{([^}]*)\}/g)) cls[m[1]] = (cls[m[1]] || '') + ';' + m[2];
+  const styleOf = el => ([...el.classList].map(c => cls[c] || '').join(';') + ';' + (el.getAttribute('style') || '')).toLowerCase();
+  const out = document.createElement('div');
+  (function walk(src, dst) {
+    for (const n of src.childNodes) {
+      if (n.nodeType === 3) { dst.append(n.textContent); continue; }
+      if (n.nodeType !== 1 || /^(SCRIPT|STYLE|HEAD|TITLE|META|LINK|NOSCRIPT|IFRAME|OBJECT|SVG|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(n.tagName)) continue;
+      const tag = n.tagName, st = styleOf(n);
+      let map = MAP[tag], target = dst;
+      if (tag === 'P' && n.classList.contains('title')) map = 'h1';
+      if (tag === 'P' && n.classList.contains('subtitle')) map = 'h2';
+      if (tag === 'DIV' && !n.querySelector(BLOCK_TAGS)) map = 'p';
+      if (map === 'img') {
+        const s = n.getAttribute('src') || '';
+        if (/^(https:|data:image\/(png|jpe?g|gif|webp);)/i.test(s)) { const e = document.createElement('img'); e.src = s; e.alt = n.getAttribute('alt') || ''; dst.append(e); }
+        continue;
+      }
+      if (map) {
+        const e = document.createElement(map);
+        if (map === 'a') {
+          const h = unwrapGoogle(n.getAttribute('href') || '');
+          if (!/^(https?:|mailto:)/i.test(h)) { walk(n, dst); continue; }
+          e.href = h; e.target = '_blank'; e.rel = 'noopener';
+        }
+        const al = st.match(/text-align:\s*(center|right|justify)/);
+        if (al && /^(p|h1|h2|h3|li|td|th)$/.test(map)) e.style.textAlign = al[1];
+        if (map === 'td' || map === 'th') { for (const a of ['colspan', 'rowspan']) if (n.getAttribute(a)) e.setAttribute(a, String(parseInt(n.getAttribute(a), 10) || 1)); }
+        dst.append(e); target = e;
+        if (map === 'br' || map === 'hr') continue;
+      }
+      if (/font-weight:\s*(bold|[6-9]00)/.test(st) && !/^(H\d|B|STRONG|TH)$/.test(tag)) { const e = document.createElement('b'); target.append(e); target = e; }
+      if (/font-style:\s*italic/.test(st) && !/^(I|EM)$/.test(tag)) { const e = document.createElement('i'); target.append(e); target = e; }
+      if (/text-decoration[^;]*underline/.test(st) && !/^(U|A)$/.test(tag)) { const e = document.createElement('u'); target.append(e); target = e; }
+      if (/text-decoration[^;]*line-through/.test(st) && !/^(S|STRIKE|DEL)$/.test(tag)) { const e = document.createElement('s'); target.append(e); target = e; }
+      walk(n, target);
+    }
+  })(doc.body, out);
+  for (const b of out.querySelectorAll('p,h1,h2,h3,li,blockquote')) if (!b.textContent.trim() && !b.querySelector('img,br')) b.innerHTML = '<br>';
+  return out.innerHTML.trim() || '<p><br></p>';
+}
+const wrapDoc = (title, html) => `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${esc(title)}</title></head><body>${html}</body></html>`;
+async function upload(method, id, meta, html) {
+  const b = 'folio_' + Math.random().toString(36).slice(2);
+  const body = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${b}\r\nContent-Type: text/html; charset=UTF-8\r\n\r\n${html}\r\n--${b}--`;
+  return req(`https://www.googleapis.com/upload/drive/v3/files${id ? '/' + encodeURIComponent(id) : ''}?uploadType=multipart&supportsAllDrives=true&fields=${encodeURIComponent(FILE_FIELDS)}`,
+    { method, headers: { 'Content-Type': 'multipart/related; boundary=' + b }, body });
+}
+const clock = () => new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function setState(text, cls = '') { const s = $('#edState'); s.textContent = text; s.className = 'ed-state ' + cls; }
+let countT = 0;
+function countWords() {
+  const w = ($('#edPage').innerText.match(/\S+/g) || []).length;
+  $('#edCount').textContent = `${w.toLocaleString()} word${w === 1 ? '' : 's'} · ${Math.max(1, Math.round(w / 230))} min read`;
+}
+function markDirty() {
+  if (!E.open) return;
+  E.dirty = true; setState('Unsaved changes', 'dirty');
+  clearTimeout(countT); countT = setTimeout(countWords, 250);
+}
+async function openEditor(f) {
+  if (!$('#pv').hidden) { $('#pv').hidden = true; $('#pvStage').innerHTML = ''; }
+  Object.assign(E, { open: true, file: f || null, dirty: false, loadedMod: f?.modifiedTime || null, confirmed: false, busy: false });
+  const page = $('#edPage');
+  $('#ed').hidden = false; $('#edCopy').hidden = !f;
+  $('#edTitle').value = f ? f.name : 'Untitled document';
+  if (!reduced.matches) $('.ed-win').animate([{ opacity: 0, transform: 'translateY(18px) scale(.99)' }, { opacity: 1, transform: 'none' }], { duration: 380, easing: EASE });
+  if (!f) {
+    page.contentEditable = 'true'; page.innerHTML = '<p><br></p>';
+    setState(S.live ? 'New document, not saved yet' : 'New document in the sample workspace');
+    countWords(); updateBar(); $('#edTitle').select(); $('#edTitle').focus();
+    return;
+  }
+  page.contentEditable = 'false';
+  page.innerHTML = '<div class="ed-ld"><span class="spin"></span>Loading document…</div>';
+  setState('Loading…');
+  try {
+    const html = S.live ? cleanHtml(await apiText(`files/${encodeURIComponent(f.id)}/export`, { mimeType: 'text/html' })) : cleanHtml(f.html || DEMO.render(f));
+    if (E.file !== f || !E.open) return;
+    page.innerHTML = html; page.contentEditable = 'true';
+    setState(S.live ? 'Opened from Google Docs' : 'Sample document');
+    countWords(); updateBar();
+    page.focus(); const r = document.createRange(); r.setStart(page, 0); r.collapse(true); getSelection().removeAllRanges(); getSelection().addRange(r);
+  } catch (e) {
+    if (E.file !== f) return;
+    E.dirty = false; closeEditor(true);
+    toast('Couldn’t open the document: ' + e.message);
+  }
+}
+async function closeEditor(force) {
+  if (!E.open) return;
+  if (!force && E.dirty) {
+    const v = await ask({ title: 'Save your changes?', body: `You have edits that haven’t been saved${S.live ? ' to Google Docs' : ''}.`, actions: [{ label: 'Keep editing', value: 0 }, { label: 'Discard', value: 1, danger: true }, { label: 'Save', value: 2, primary: true }] });
+    if (!v) return;
+    if (v === 2) { await saveDoc(false); if (E.dirty) return; }
+  }
+  hideLink();
+  const done = () => {
+    $('#ed').hidden = true; E.open = false; E.dirty = false;
+    if (E.changed) { E.changed = false; S.tdata = null; load(true); }
+  };
+  if (reduced.matches) return done();
+  $('.ed-win').animate([{ opacity: 1 }, { opacity: 0, transform: 'translateY(14px) scale(.99)' }], { duration: 220, easing: 'ease' }).onfinish = done;
+}
+function newParents(asCopy) {
+  if (asCopy && E.file?.parents?.length) return { parents: [E.file.parents[0]] };
+  if (S.view === 'folder') return { parents: [S.trail.at(-1).id] };
+  return {};
+}
+function saveDemo(title, html, asCopy) {
+  let f = E.file;
+  const now = new Date().toISOString();
+  if (!f || asCopy) {
+    const id = 'n' + Date.now();
+    f = { id, mimeType: MIME.doc, _t: 'doc', owners: [{ displayName: 'You', me: true }], lastModifyingUser: { displayName: 'You', me: true }, createdTime: now, parents: [S.view === 'folder' ? S.trail.at(-1).id : 'root'], shared: false, sharedWithMe: false, starred: false, thumb: DEMO.docThumb(id) };
+    DEMO.files.unshift(f);
+  }
+  f.name = asCopy && E.file ? title + ' (copy)' : title;
+  f.html = html; f.modifiedTime = f.viewedByMeTime = now;
+  S.cache.set(f.id, f); S.tdata = null;
+  Object.assign(E, { file: f, dirty: false, changed: true, confirmed: true, loadedMod: now });
+  $('#edTitle').value = f.name; $('#edCopy').hidden = false;
+  setState('Saved in the sample workspace · ' + clock(), 'ok');
+  toast('Saved in the sample workspace. Connect Google Workspace to save real Google Docs.');
+}
+async function saveDoc(asCopy) {
+  if (!E.open || E.busy || $('#edPage').contentEditable !== 'true') return;
+  const title = $('#edTitle').value.trim() || 'Untitled document';
+  $('#edTitle').value = title;
+  const html = cleanHtml($('#edPage').innerHTML);
+  if (!S.live) return saveDemo(title, html, asCopy);
+  const existing = !!E.file && !asCopy;
+  if (existing && !E.confirmed) {
+    const v = await ask({ title: 'Replace this document’s content?', body: 'Saving writes your edits back to Google Docs. Folio’s editor keeps text, headings, lists, links and tables, but images, comments, suggestions, headers and page settings in the original can be lost. If you’re unsure, save a copy.', actions: [{ label: 'Cancel', value: 0 }, { label: 'Save as a copy', value: 2 }, { label: 'Replace content', value: 1, primary: true }] });
+    if (!v) return;
+    if (v === 2) return saveDoc(true);
+    E.confirmed = true;
+  }
+  if (!(await ensureWrite())) return;
+  E.busy = true; setState('Saving…', 'busy');
+  try {
+    if (existing) {
+      const cur = await api(`files/${encodeURIComponent(E.file.id)}`, { fields: 'modifiedTime', supportsAllDrives: true });
+      if (E.loadedMod && cur.modifiedTime > E.loadedMod) {
+        E.busy = false; setState('Unsaved changes', 'dirty');
+        const v = await ask({ title: 'This document changed in Google Docs', body: `It was edited ${ago(cur.modifiedTime)}, after you opened it here. Replacing it would erase those changes.`, actions: [{ label: 'Cancel', value: 0 }, { label: 'Replace anyway', value: 1, danger: true }, { label: 'Save as a copy', value: 2, primary: true }] });
+        if (!v) return;
+        if (v === 2) return saveDoc(true);
+        E.busy = true; setState('Saving…', 'busy');
+      }
+    }
+    const meta = existing ? { name: title } : { name: asCopy && E.file ? title + ' (copy)' : title, mimeType: MIME.doc, ...newParents(asCopy) };
+    const f = await upload(existing ? 'PATCH' : 'POST', existing ? E.file.id : null, meta, wrapDoc(title, html));
+    S.cache.set(f.id, f);
+    Object.assign(E, { file: f, loadedMod: f.modifiedTime, dirty: false, changed: true, confirmed: true });
+    $('#edTitle').value = f.name; $('#edCopy').hidden = false;
+    setState('Saved to Google Docs · ' + clock(), 'ok');
+    toast(existing ? 'Saved to Google Docs.' : asCopy ? 'Saved a copy to Google Docs.' : 'Created in Google Docs.');
+  } catch (e) {
+    setState('Not saved', 'err');
+    toast('Couldn’t save: ' + (/insufficient|permission/i.test(e.message) ? 'Folio doesn’t have permission to edit this file.' : e.message));
+  } finally { E.busy = false; }
+}
+function inPage() { const s = getSelection(); return s.rangeCount && $('#edPage').contains(s.anchorNode); }
+function exec(cmd, val) {
+  const page = $('#edPage');
+  if (page.contentEditable !== 'true') return;
+  if (!inPage()) page.focus();
+  if (cmd === 'link') return showLink();
+  document.execCommand(cmd, false, cmd === 'formatBlock' ? `<${val}>` : val ?? null);
+  normalize(); markDirty(); updateBar();
+}
+// Browsers sometimes nest lists or paragraphs inside a <p>; lift them out and keep the caret where it was.
+function normalize() {
+  const page = $('#edPage'), s = getSelection();
+  const bad = [...page.querySelectorAll('p')].filter(p => p.querySelector(':scope > ul, :scope > ol, :scope > p, :scope > h1, :scope > h2, :scope > h3, :scope > blockquote, :scope > pre, :scope > table'));
+  if (!bad.length) return;
+  const keep = s.rangeCount ? [s.anchorNode, s.anchorOffset] : null;
+  for (const p of bad.reverse()) {
+    const parts = [], run = [];
+    const flush = () => { if (run.length) { const q = document.createElement('p'); q.append(...run.splice(0)); parts.push(q); } };
+    for (const n of [...p.childNodes]) { if (n.nodeType === 1 && /^(UL|OL|P|H1|H2|H3|BLOCKQUOTE|PRE|TABLE)$/.test(n.tagName)) { flush(); parts.push(n); } else run.push(n); }
+    flush(); p.replaceWith(...parts);
+  }
+  if (keep && page.contains(keep[0])) { try { const r = document.createRange(); r.setStart(keep[0], keep[1]); r.collapse(true); s.removeAllRanges(); s.addRange(r); } catch {} }
+}
+function updateBar() {
+  if (!E.open) return;
+  const live = inPage();
+  for (const b of $$('#edBar [data-state]')) b.setAttribute('aria-pressed', live && document.queryCommandState(b.dataset.state));
+  if (live) {
+    const v = String(document.queryCommandValue('formatBlock') || '').toLowerCase().replace(/[<>]/g, '');
+    $('#edBlock').value = ['h1', 'h2', 'h3', 'blockquote', 'pre'].includes(v) ? v : 'p';
+  }
+}
+function showLink() {
+  const s = getSelection();
+  if (!inPage()) { toast('Click in the document first.'); return; }
+  E.range = s.getRangeAt(0).cloneRange();
+  const a = (s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement).closest('a');
+  const box = $('#edLink'), rr = E.range.getBoundingClientRect();
+  box.hidden = false;
+  box.style.left = Math.max(12, Math.min(innerWidth - box.offsetWidth - 12, rr.left)) + 'px';
+  box.style.top = Math.min(innerHeight - box.offsetHeight - 12, (rr.bottom || rr.top) + 10) + 'px';
+  $('#edLinkIn').value = a ? a.getAttribute('href') : '';
+  $('#edLinkIn').focus(); $('#edLinkIn').select();
+}
+function hideLink() { $('#edLink').hidden = true; }
+function restoreRange() { $('#edPage').focus(); if (E.range) { const s = getSelection(); s.removeAllRanges(); s.addRange(E.range); } }
+function applyLink() {
+  let url = $('#edLinkIn').value.trim();
+  if (!url) return removeLink();
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(url)) url = (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(url) ? 'mailto:' : 'https://') + url;
+  if (!/^(https?:|mailto:)/i.test(url)) { toast('Links must start with http, https or mailto.'); return; }
+  hideLink(); restoreRange();
+  if (E.range?.collapsed) document.execCommand('insertHTML', false, `<a href="${esc(url)}">${esc(url.replace(/^mailto:/, ''))}</a>`);
+  else document.execCommand('createLink', false, url);
+  markDirty();
+}
+function removeLink() { hideLink(); restoreRange(); document.execCommand('unlink'); markDirty(); }
+const MD = { '#': ['formatBlock', 'h1'], '##': ['formatBlock', 'h2'], '###': ['formatBlock', 'h3'], '-': ['insertUnorderedList'], '*': ['insertUnorderedList'], '1.': ['insertOrderedList'], '>': ['formatBlock', 'blockquote'], '```': ['formatBlock', 'pre'] };
+{
+  const page = $('#edPage');
+  try { document.execCommand('defaultParagraphSeparator', false, 'p'); document.execCommand('styleWithCSS', false, false); } catch {}
+  page.addEventListener('input', e => { if (e.inputType === 'insertParagraph') normalize(); markDirty(); });
+  page.addEventListener('keydown', e => {
+    if (e.key !== ' ') return;
+    const s = getSelection(); if (!s.rangeCount || !s.isCollapsed) return;
+    const el = s.anchorNode.nodeType === 1 ? s.anchorNode : s.anchorNode.parentElement;
+    const blk = el.closest('p,div,h1,h2,h3');
+    if (!blk || blk === page || !page.contains(blk)) return;
+    const r = document.createRange(); r.setStart(blk, 0); r.setEnd(s.anchorNode, s.anchorOffset);
+    const m = MD[r.toString()]; if (!m) return;
+    e.preventDefault(); r.deleteContents();
+    if (!blk.textContent) blk.innerHTML = '<br>';
+    const c = document.createRange(); c.setStart(blk, 0); c.collapse(true); s.removeAllRanges(); s.addRange(c);
+    exec(m[0], m[1]);
+  });
+  page.addEventListener('paste', e => {
+    const html = e.clipboardData.getData('text/html'), text = e.clipboardData.getData('text/plain');
+    e.preventDefault();
+    if (html) document.execCommand('insertHTML', false, cleanHtml(html));
+    else document.execCommand('insertText', false, text);
+    markDirty();
+  });
+  page.addEventListener('click', e => { const a = e.target.closest('a'); if (a && (e.metaKey || e.ctrlKey)) { e.preventDefault(); window.open(a.href, '_blank', 'noopener'); } });
+  $('#edBar').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+  $('#edBlock').addEventListener('change', e => exec('formatBlock', e.target.value));
+  $('#edTitle').addEventListener('input', markDirty);
+  $('#edTitle').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#edPage').focus(); } });
+  $('#edLinkIn').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyLink(); } });
+  document.addEventListener('selectionchange', () => { if (E.open) updateBar(); });
+  addEventListener('beforeunload', e => { if (E.open && E.dirty) { e.preventDefault(); e.returnValue = ''; } });
 }
 
 /* ---------- misc ---------- */
@@ -540,6 +995,10 @@ const ACT = {
   sort() { toggleSortMenu(); },
   'close-pv': closePreview, prev: () => step(-1), next: () => step(1), 'close-pal': closePal,
   'close-setup'() { $('#setup').hidden = true; },
+  new: () => openEditor(null), edit: () => openEditor(P.f), 'save-topic': saveTopic,
+  'ed-close': () => closeEditor(), 'ed-save': () => saveDoc(false), 'ed-copy': () => saveDoc(true),
+  'link-apply': applyLink, 'link-remove': removeLink,
+  'dlg-cancel': () => dlgRes?.(undefined),
   info() { const pv = $('#pv'); pv.classList.toggle('noinfo'); if (innerWidth >= 760) store.set('noinfo', pv.classList.contains('noinfo')); },
   open(e) { if (!S.live) { e.preventDefault(); toast('This is a sample file. Connect Google Workspace to open your own files.'); } },
   async copy() {
@@ -551,10 +1010,13 @@ const ACT = {
 /* ---------- events ---------- */
 document.addEventListener('click', e => {
   if (!e.target.closest('#sortWrap')) toggleSortMenu(false);
-  const t = e.target.closest('[data-go],[data-trail],[data-act],[data-id],[data-scroll],[data-layout],[data-sort],[data-pi]');
+  const t = e.target.closest('[data-dlg],[data-cmd],[data-topic],[data-go],[data-trail],[data-act],[data-id],[data-scroll],[data-layout],[data-sort],[data-pi]');
   if (!t) return;
   const d = t.dataset;
-  if (d.go) { e.preventDefault(); go(d.go); }
+  if (d.dlg != null) dlgRes?.(ask.actions[+d.dlg]?.value);
+  else if (d.cmd) exec(d.cmd, d.val);
+  else if (d.topic) openTopic(d.topic);
+  else if (d.go) { e.preventDefault(); go(d.go); }
   else if (d.trail != null) { S.trail = S.trail.slice(0, +d.trail + 1); go('folder'); }
   else if (d.act) ACT[d.act]?.(e, t);
   else if (d.id) { const f = S.cache.get(d.id); if (f) activate(f, t); }
@@ -564,8 +1026,11 @@ document.addEventListener('click', e => {
   else if (d.pi != null) runPal(+d.pi);
 });
 $('#view').addEventListener('keydown', e => {
-  const t = e.target.closest('[data-id]');
-  if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); const f = S.cache.get(t.dataset.id); if (f) activate(f, t); }
+  const t = e.target.closest('[data-id],[data-topic]');
+  if (!t || (e.key !== 'Enter' && e.key !== ' ')) return;
+  e.preventDefault();
+  if (t.dataset.topic) return openTopic(t.dataset.topic);
+  const f = S.cache.get(t.dataset.id); if (f) activate(f, t);
 });
 $('#palList').addEventListener('mousemove', e => { const b = e.target.closest('[data-pi]'); if (b && +b.dataset.pi !== palSel) { palSel = +b.dataset.pi; markPal(); } });
 $('#palIn').addEventListener('input', palInput);
@@ -574,6 +1039,14 @@ $('#palIn').addEventListener('keydown', e => {
   else if (e.key === 'Enter') { e.preventDefault(); runPal(palSel); }
 });
 document.addEventListener('keydown', e => {
+  if (!$('#dlg').hidden) { if (e.key === 'Escape') { e.preventDefault(); dlgRes?.(undefined); } return; }
+  if (E.open) {
+    const mod = e.metaKey || e.ctrlKey, key = e.key.toLowerCase();
+    if (mod && key === 's') { e.preventDefault(); saveDoc(false); }
+    else if (mod && key === 'k') { e.preventDefault(); showLink(); }
+    else if (e.key === 'Escape') { e.preventDefault(); $('#edLink').hidden ? closeEditor() : hideLink(); }
+    return;
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#pal').hidden ? openPal() : closePal(); return; }
   if (e.key === 'Escape') {
     if (!$('#pal').hidden) return closePal();
@@ -599,7 +1072,7 @@ $('#main').addEventListener('scroll', () => $('#top').classList.toggle('stuck', 
 document.addEventListener('load', e => { const t = e.target; if (t.tagName === 'IMG' && t.parentElement?.classList.contains('thumb')) { t.classList.add('in'); loadedImgs.add(t.getAttribute('src')); } }, true);
 document.addEventListener('error', e => {
   const t = e.target; if (t.tagName !== 'IMG') return;
-  if (t.parentElement?.classList.contains('thumb')) t.remove();
+  if (t.parentElement?.matches('.thumb,.sc')) t.remove();
   else if (t.classList.contains('av')) { const n = t.dataset.n || '?', s = document.createElement('span'); s.className = t.className; s.style.setProperty('--h', hue(n)); s.textContent = initials(n); t.replaceWith(s); }
 }, true);
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (VIEWS[h] && h !== S.view) go(h); });
@@ -610,7 +1083,7 @@ if (!/Mac|iPhone|iPad/.test(navigator.platform)) $('#kbd').textContent = 'Ctrl K
 renderNav();
 { const h = location.hash.slice(1); S.view = VIEWS[h] ? h : 'home'; }
 let saved = null; try { saved = JSON.parse(sessionStorage.getItem('folio.tok')); } catch {}
-if (saved?.t && saved.exp > Date.now() && clientId()) { S.token = saved.t; enterLive(false); }
+if (saved?.t && saved.exp > Date.now() && clientId()) { S.token = saved.t; S.scopes = String(saved.s || SCOPE).split(' '); enterLive(false); }
 else { seedCache(); renderChrome(); load(true); }
 requestAnimationFrame(() => requestAnimationFrame(() => $('#nav').classList.add('ready')));
 }

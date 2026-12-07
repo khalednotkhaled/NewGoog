@@ -244,6 +244,7 @@ window.FOLIO_DEMO = (() => {
     return `<div class="formv"><div class="fc top"><h1>${esc(f.name)}</h1><p>Responses are shared with the people organising this. It takes about two minutes.</p></div>${qs.map(([q, o]) => `<div class="fc"><b>${q}</b>${o === 'scale' ? `<div class="scale">${Array.from({ length: 11 }, (_, i) => `<span>${i}</span>`).join('')}</div>` : o ? o.map(x => `<label><i></i>${x}</label>`).join('') : '<div class="ans">Your answer</div>'}</div>`).join('')}</div>`;
   }
   function render(f, fileIcon, sizeText) {
+    if (f.html) return `<article class="paper">${f.html}</article>`;
     const r = rng('p' + f.id);
     switch (f._t) {
       case 'doc': return docPage(f, r, false);
@@ -257,5 +258,5 @@ window.FOLIO_DEMO = (() => {
     }
   }
 
-  return { files, render, quota: { usage: '41300000000', limit: '107374182400' } };
+  return { files, render, docThumb: id => docArt(rng(id)), quota: { usage: '41300000000', limit: '107374182400' } };
 })();
