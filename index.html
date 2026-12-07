@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Folio — Workspace</title>
+<meta name="description" content="A calmer, faster front end for Google Drive, Docs, Sheets and Slides.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<div class="app" id="app">
+  <aside class="side" id="side" aria-label="Library">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="12.5" height="15.5" rx="3" fill="currentColor" opacity=".32"/><rect x="8.5" y="3" width="12.5" height="15.5" rx="3" fill="currentColor"/></svg>
+      <span>Folio</span>
+    </div>
+    <nav class="nav" id="nav"></nav>
+    <div class="side-foot" id="foot"></div>
+  </aside>
+  <div class="side-scrim" data-act="drawer"></div>
+
+  <main class="main" id="main">
+    <header class="top" id="top">
+      <button class="icb mbtn" data-act="drawer" aria-label="Open menu"><svg class="u" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+      <div class="crumbs" id="crumbs"></div>
+      <button class="search" data-act="palette" aria-label="Search files">
+        <svg class="u" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+        <span>Search files, or jump to…</span><kbd id="kbd">⌘K</kbd>
+      </button>
+      <div class="menu-wrap" id="sortWrap">
+        <button class="ctl" data-act="sort" aria-haspopup="menu" aria-expanded="false" id="sortBtn"><span class="lab" id="sortLab">Last modified</span><svg class="u" viewBox="0 0 24 24"><path d="M7 4v16M4 17l3 3 3-3M17 20V4M14 7l3-3 3 3"/></svg></button>
+        <div class="menu" id="sortMenu" role="menu" hidden></div>
+      </div>
+      <div class="seg" id="seg" data-v="grid" role="group" aria-label="Layout">
+        <i></i>
+        <button data-layout="grid" aria-pressed="true" aria-label="Grid"><svg class="u" viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.5"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.5"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.5"/></svg></button>
+        <button data-layout="list" aria-pressed="false" aria-label="List"><svg class="u" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg></button>
+      </div>
+    </header>
+    <div id="banner"></div>
+    <section class="view" id="view" aria-live="polite"></section>
+  </main>
+</div>
+
+<div class="pv" id="pv" hidden>
+  <div class="pv-scrim" data-act="close-pv"></div>
+  <div class="pv-win" role="dialog" aria-modal="true" aria-labelledby="pvName">
+    <header class="pv-head">
+      <span id="pvIco"></span>
+      <div class="pv-t"><b id="pvName"></b><small id="pvMeta"></small></div>
+      <div class="pv-acts">
+        <span class="pv-n" id="pvN"></span>
+        <button class="icb" data-act="prev" id="pvPrev" aria-label="Previous file"><svg class="u" viewBox="0 0 24 24"><path d="m15 6-6 6 6 6"/></svg></button>
+        <button class="icb" data-act="next" id="pvNext" aria-label="Next file"><svg class="u" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></svg></button>
+        <a class="btn primary" id="pvOpen" data-act="open" target="_blank" rel="noopener" href="#"><span id="pvOpenL">Open</span><svg class="u" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v4.5a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 4 18.5v-11A1.5 1.5 0 0 1 5.5 6H10"/></svg></a>
+        <button class="icb" data-act="info" aria-label="Toggle details"><svg class="u" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8h.01"/></svg></button>
+        <button class="icb" data-act="close-pv" id="pvClose" aria-label="Close preview"><svg class="u" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+    </header>
+    <div class="pv-body">
+      <div class="pv-stage" id="pvStage"></div>
+      <aside class="pv-info" id="pvInfo" aria-label="File details"></aside>
+    </div>
+  </div>
+</div>
+
+<div class="pal" id="pal" hidden>
+  <div class="pal-scrim" data-act="close-pal"></div>
+  <div class="pal-box" role="dialog" aria-modal="true" aria-label="Search">
+    <label class="pal-in">
+      <svg class="u" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+      <input id="palIn" placeholder="Search files, or jump to a section…" autocomplete="off" spellcheck="false" role="combobox" aria-controls="palList" aria-expanded="true">
+      <kbd>esc</kbd>
+    </label>
+    <div class="pal-list" id="palList" role="listbox"></div>
+    <footer class="pal-f"><span><kbd>↑</kbd> <kbd>↓</kbd> to move</span><span><kbd>↵</kbd> to open</span><span><kbd>esc</kbd> to close</span><span>Press <kbd>/</kbd> anywhere to search</span></footer>
+  </div>
+</div>
+
+<div class="sheet" id="setup" hidden>
+  <div class="sheet-scrim" data-act="close-setup"></div>
+  <div class="sheet-box" role="dialog" aria-modal="true" aria-labelledby="setupT">
+    <button class="icb x" data-act="close-setup" aria-label="Close"><svg class="u" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+    <h2 id="setupT">Connect your Google Workspace</h2>
+    <p>Folio talks to Google Drive straight from your browser. Nothing passes through a server. You'll need an OAuth client ID, which takes about five minutes to set up in Google Cloud, once.</p>
+    <ol class="steps">
+      <li><b>Create a project and turn on the Drive API.</b> In Google Cloud Console, open APIs &amp; Services → Library and enable “Google Drive API”.</li>
+      <li><b>Set up the consent screen.</b> Choose External, add your own Google account as a test user, and add the scope <code>…/auth/drive.readonly</code>.</li>
+      <li><b>Create an OAuth client ID.</b> Credentials → Create credentials → OAuth client ID → Web application. Under Authorized JavaScript origins, add <code id="setupOrigin">http://localhost:5173</code>.</li>
+      <li><b>Paste the client ID below</b> (or into <code>config.js</code>) and connect.</li>
+    </ol>
+    <form id="cidForm">
+      <label for="cid">OAuth client ID</label>
+      <div class="frow"><input id="cid" placeholder="1234567890-abc123.apps.googleusercontent.com" spellcheck="false" autocomplete="off"><button class="btn primary" type="submit">Save and connect</button></div>
+      <small>Stored only in this browser. Folio asks for read-only access and never changes your files.</small>
+    </form>
+    <a class="lnk" href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Open Google Cloud Console →</a>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<script src="config.js"></script>
+<script src="demo.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
